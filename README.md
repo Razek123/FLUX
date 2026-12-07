@@ -24,13 +24,23 @@ Funciona sin conexión y los datos se guardan solo en el dispositivo.
 | **Gasto hormiga gamificado**: cuánto llevas de menos que el ciclo anterior, con botón para apartarlo | Inicio |
 | **Bienvenida de 3 pasos** (cuentas, ciclo y privacidad) o datos de ejemplo de 6 meses | Primera vez que abres la app |
 
+## Novedades 2.1
+
+- **Pagos por mes.** La pestaña Pagos muestra *Este mes* (incluye vencidos), *Próximos*, *Vencidos* y *Pagados*. Al pagar un recurrente, el siguiente se va a *Próximos* y regresa a *Este mes* cuando empieza su mes. Desde *Próximos* se puede **adelantar** un pago.
+- **Avisos en el celular.** *Pagos → Avisos* (o *Ajustes → Avisos de pagos*): avisa N días antes (el mismo día, 1 o 3), el día que vence y si se pasó. Al tocar el aviso se abre el pago listo para registrar.
+  - Con la app abierta: en cualquier teléfono con permiso de notificaciones.
+  - Con la app cerrada: Android con Chrome y Flux instalada (Periodic Background Sync). El teléfono decide cuándo revisa; suele ser varias veces al día, no a una hora exacta.
+  - iPhone con la app cerrada, o a una hora exacta: requiere un servidor de avisos (Web Push), aún no incluido.
+- **La app es tu calendario.** El calendario muestra la agenda completa del mes. Exportar a Google/Apple/Outlook quedó como opción en el menú ⋯ de cada pago y en *Ajustes*.
+- **Aviso en Inicio** de lo que vence hoy o mañana, con botón para pagar.
+
 ## Archivos
 
 | Archivo | Para qué sirve |
 |---|---|
 | `index.html` | Toda la app (HTML + CSS + JavaScript, sin dependencias) |
 | `manifest.webmanifest` | Nombre, colores, íconos, accesos directos y capturas para instalar |
-| `sw.js` | Service worker: funciona sin conexión (versión de caché `flux-v2.0.0`) |
+| `sw.js` | Service worker: funciona sin conexión (versión de caché `flux-v2.1.0`; también revisa los avisos) |
 | `icons/` | Íconos de la app |
 | `screenshots/` | Capturas que Android muestra al instalar |
 
@@ -151,8 +161,8 @@ python3 -m http.server 8080
 
 ## Límites conocidos
 
-- Sin notificaciones push con la app cerrada: requieren un servidor. El recordatorio confiable es
-  el del calendario (.ics con alarma 24 h antes).
+- Avisos con la app cerrada solo en Android (Chrome, app instalada) y sin hora exacta; en iPhone
+  solo al abrir la app. Para ambos casos completos hace falta un servidor de Web Push.
 - Una sola moneda a la vez.
 - El cálculo de la tarjeta usa lo que registras en Flux. Si no registras todas las compras, el pago
   calculado diferirá del estado de cuenta; puedes cambiar el monto al pagar.

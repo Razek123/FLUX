@@ -161,7 +161,7 @@ input.chip{appearance:none;-webkit-appearance:none;min-height:38px;font-size:13.
 .rem{padding:14px;border-radius:var(--r-md);background:var(--surface);border:1px solid var(--line);margin-bottom:10px;position:relative;overflow:hidden;animation:pop .3s var(--ease) both}
 @keyframes pop{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .rem::before{content:"";position:absolute;left:0;top:14px;bottom:14px;width:3px;border-radius:0 3px 3px 0;background:var(--pending)}
-.rem.overdue::before{background:var(--expense)} .rem.paid::before{background:var(--income)}
+.rem.overdue::before{background:var(--expense)} .rem.paid::before{background:var(--income)} .rem.future::before{background:var(--info)}
 .rem.paid{opacity:.72}
 .rem-top{display:flex;gap:12px;align-items:center}
 .rem-top .mid{flex:1;min-width:0}
@@ -435,7 +435,7 @@ const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const buzz = (ms = 8) => { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) {} };
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const ui = { tab: 'home', calMonth: null, calDay: null, statsCycle: null, remFilter: 'pending', txFilter: 'all', txQuery: '', lastBalance: null, sheet: null, sheetBack: null, deferredInstall: null, masked: false, locked: false, hiddenAt: 0, pendingAction: null };
+const ui = { tab: 'home', calMonth: null, calDay: null, statsCycle: null, remFilter: 'month', txFilter: 'all', txQuery: '', lastBalance: null, sheet: null, sheetBack: null, deferredInstall: null, masked: false, locked: false, hiddenAt: 0, pendingAction: null };
 let db = null; // estado en memoria; se asigna en el arranque
 
 const D = {
@@ -635,11 +635,11 @@ const Store = {
           { id: 'a1', label: 'Café', amountCents: 4500, categoryId: 'coffee' }, { id: 'a2', label: 'Snack', amountCents: 2500, categoryId: 'coffee' },
           { id: 'a3', label: 'Transporte', amountCents: 1200, categoryId: 'transport' }, { id: 'a4', label: 'Propina', amountCents: 2000, categoryId: 'other' }
         ],
-        budgets: {}, pin: null, onboarded: false
+        budgets: {}, pin: null, onboarded: false, notifyDays: 1
       },
       accounts: [], categories: DEFAULT_CATS.map(c => ({ ...c, system: !!c.system, emoji: '', createdAt: t, updatedAt: t })),
       transactions: [], reminders: [], envelopes: [],
-      meta: { demo: false, updatedAt: t, lastNotified: null, installDismissed: false, antTransfers: {}, migratedFrom: null, sync: { status: 'local', lastSyncedAt: null, dirty: {}, deleted: [] } }
+      meta: { demo: false, updatedAt: t, lastNotified: null, askedNotify: false, installDismissed: false, antTransfers: {}, migratedFrom: null, sync: { status: 'local', lastSyncedAt: null, dirty: {}, deleted: [] } }
     };
   },
   markDirty(coll, id) { const d = db.meta.sync.dirty; const arr = d[coll] || (d[coll] = []); if (!arr.includes(id)) arr.push(id); if (arr.length > 5000) arr.splice(0, arr.length - 5000); },
@@ -942,7 +942,7 @@ function reconcile() {
 }
 
 /* ---------- 8. Acciones (única vía para modificar datos) ---------- */
-function commit() { bump(); reconcile(); Store.save(db); render(); }
+function commit() { bump(); reconcile(); Store.save(db); render(); if (typeof Notify !== 'undefined') Notify.later(); }
 const snapshot = () => { const s = JSON.stringify(db); return () => { db = JSON.parse(s); bump(); }; };
 function scheduleNext(r) {
   if (!r.recurrence || r.recurrence.freq === 'none') return null;
@@ -1373,18 +1373,17 @@ function remSub(r) {
   return parts.join(' · ');
 }
 function remCard(r, opt = {}) {
-  const st = statusOf(r), k = KIND[r.kind] || KIND.other, amt = amountOf(r), zero = st !== 'paid' && amt <= 0;
+  const st = statusOf(r), k = KIND[r.kind] || KIND.other, amt = amountOf(r), zero = st !== 'paid' && amt <= 0, future = st !== 'paid' && isFuture(r);
   const color = r.kind === 'card' || r.kind === 'msi' ? (acc(r.cardAccountId) || {}).color || '#B58CFF' : cat(r.categoryId).color;
   const more = r.kind === 'msi' && st !== 'paid' ? pendingRems().filter(x => x.seriesId === r.seriesId).length - 1 : 0;
-  return `<article class="rem ${st}">
+  return `<article class="rem ${st}${future ? ' future' : ''}">
     <div class="rem-top" data-act="remMenu" data-id="${r.id}" role="button" tabindex="0">
       <div class="avatar" style="--c:${color}">${ic(k.icon)}</div>
       <div class="mid"><div class="t">${esc(r.title)}</div><div class="s">${esc(remSub(r))}${more > 0 ? ` · +${more} más` : ''}</div></div>
-      <div><div class="a">${zero ? '<span class="muted small">Sin saldo</span>' : M(amt)}</div><div style="text-align:right;margin-top:3px">${isEstimate(r) && !zero ? '<span class="badge info">Estimado</span>' : `<span class="badge ${st}">${STATUS_LABEL[st]}</span>`}</div></div>
+      <div><div class="a">${zero ? '<span class="muted small">Sin saldo</span>' : M(amt)}</div><div style="text-align:right;margin-top:3px">${isEstimate(r) && !zero ? '<span class="badge info">Estimado</span>' : future ? '<span class="badge info">Próximo</span>' : `<span class="badge ${st}">${STATUS_LABEL[st]}</span>`}</div></div>
     </div>
     ${st === 'paid' || opt.compact ? '' : `<div class="rem-actions">
-      <button class="btn primary grow" data-act="payOpen" data-id="${r.id}" ${zero ? 'disabled' : ''}>${ic('check')}Pagar</button>
-      <button class="btn grow" data-act="calOpen" data-id="${r.id}">${ic('calplus')}Agendar</button>
+      <button class="btn ${future ? '' : 'primary'} grow" data-act="payOpen" data-id="${r.id}" ${zero ? 'disabled' : ''}>${ic('check')}${future ? 'Adelantar pago' : 'Pagar'}</button>
       <button class="btn sq" data-act="remMenu" data-id="${r.id}" aria-label="Más opciones">${ic('dots')}</button></div>`}
   </article>`;
 }
@@ -1392,6 +1391,25 @@ function remCard(r, opt = {}) {
 function openList() {
   const seen = new Set();
   return pendingRems().sort((a, b) => a.dueDate.localeCompare(b.dueDate)).filter(r => { if (r.kind !== 'msi') return true; if (seen.has(r.seriesId)) return false; seen.add(r.seriesId); return true; });
+}
+/* Pagos de este mes (incluye vencidos) y pagos de meses siguientes.
+   Al pagar un recurrente, el siguiente se va a "Próximos" y regresa a la
+   lista principal cuando empieza su mes. */
+const monthEnd = () => D.endOfMonth(D.ym(D.today()));
+const isFuture = r => r.dueDate > monthEnd();
+function payBuckets() {
+  return memo('buckets', () => {
+    const open = openList(), today = D.today(), ym = D.ym(today);
+    const now = open.filter(r => !isFuture(r)), later = open.filter(isFuture);
+    const paid = db.reminders.filter(r => r.status === 'paid' && D.ym(r.dueDate) === ym);
+    const live = now.filter(r => amountOf(r) > 0);
+    return { now, later, paid, live, overdue: live.filter(r => statusOf(r) === 'overdue'), soon: live.filter(r => D.diff(r.dueDate, today) >= 0 && D.diff(r.dueDate, today) <= 1) };
+  });
+}
+function groupByMonth(list, key = r => r.dueDate) {
+  let html = '', last = '';
+  for (const r of list) { const ym = D.ym(key(r)); if (ym !== last) { last = ym; html += `<div class="day-h">${esc(D.monthName(ym))}</div>`; } html += remCard(r); }
+  return html;
 }
 function accCard(a) {
   if (a.type === 'credit') {
@@ -1419,7 +1437,7 @@ function envRow(e) {
 function renderHome() {
   const today = D.today(), c = Cycle.of(today), pc = Cycle.prev(c), fb = freeBalance(), mt = periodTotals(c), pm = periodTotals(pc), bud = dailyBudget(), ant = antProgress();
   const overdue = db.reminders.filter(r => statusOf(r) === 'overdue' && amountOf(r) > 0);
-  const upcoming = openList().filter(r => amountOf(r) > 0).slice(0, 3);
+  const pb = payBuckets(), upcoming = pb.live.slice(0, 3), nextLater = pb.later.find(r => amountOf(r) > 0);
   const recent = [...db.transactions].sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || '')).slice(0, 6);
   const freePct = fb.spend > 0 ? clamp(fb.free / fb.spend * 100, 0, 100) : 0;
   const budPct = bud.perDay > 0 ? Math.min(100, bud.spentToday / bud.perDay * 100) : (bud.spentToday > 0 ? 100 : 0);
@@ -1446,6 +1464,7 @@ function renderHome() {
       <div class="card stat ex"><div class="k"><span class="dot">${ic('down')}</span>Gastos · ${noun}</div><div class="v">${M(mt.expense)}</div><small>${pm.expense ? cap(Cycle.prevTxt()) + ' ' + Money.fmt(pm.expense, { round: true }) : cap(Cycle.thisTxt())}</small></div>
     </div>
     ${db.meta.migratedFrom === 1 && !db.meta.migrationSeen ? `<div class="banner green">${ic('spark')}<div class="grow"><b>Flux 2.0.</b> Tus datos pasaron a la cuenta “${esc((liveAccounts()[0] || {}).name || 'Principal')}”${creditAccounts().length ? ' y a una tarjeta: agrega su límite y fechas de corte' : ''}.</div><button data-act="migrationOk">Revisar</button></div>` : ''}
+    ${pb.soon.length ? `<div class="banner amber">${ic('bell')}<div class="grow">${pb.soon.length === 1 ? `<b>${esc(pb.soon[0].title)}</b> ${D.diff(pb.soon[0].dueDate, today) === 0 ? 'vence hoy' : 'vence mañana'} · ${M(amountOf(pb.soon[0]))}` : `<b>${pb.soon.length} pagos</b> vencen hoy o mañana · ${M(sum(pb.soon, amountOf))}`}</div>${pb.soon.length === 1 ? `<button data-act="payOpen" data-id="${pb.soon[0].id}">Pagar</button>` : `<button data-act="tab" data-tab="reminders">Ver</button>`}</div>` : ''}
     ${overdue.length ? `<div class="banner red">${ic('alert')}<div class="grow"><b>${plural(overdue.length, 'pago vencido', 'pagos vencidos')}</b> · ${M(sum(overdue, amountOf))}</div><button data-act="goOverdue">Ver</button></div>` : ''}
     ${showInstall ? `<div class="banner green">${ic('download')}<div class="grow"><b>Instala Flux</b> en tu teléfono</div><button data-act="install">Instalar</button><button data-act="dismissInstall" aria-label="Ahora no">${ic('x')}</button></div>` : ''}
     ${db.meta.demo ? `<div class="banner info">${ic('spark')}<div class="grow">Estás viendo <b>datos de ejemplo</b>.</div><button data-act="startClean">Empezar en limpio</button></div>` : ''}
@@ -1468,8 +1487,8 @@ function renderHome() {
       ${db.envelopes.length ? db.envelopes.map(envRow).join('') : `<div class="card">${emptyState('target', 'Separa dinero para metas sin moverlo de tu cuenta.<br>Se descuenta de tu saldo libre.', `<button class="btn" data-act="envNew">${ic('plus')}Crear apartado</button>`)}</div>`}
     </div>
 
-    <div class="sec"><div class="sec-head"><h2>Próximos pagos</h2><button data-act="tab" data-tab="reminders">Ver todos</button></div>
-      ${upcoming.length ? upcoming.map(r => remCard(r)).join('') : `<div class="card">${emptyState('check', 'No tienes pagos pendientes.', `<button class="btn" data-act="newReminder">${ic('plus')}Agregar recordatorio</button>`)}</div>`}
+    <div class="sec"><div class="sec-head"><h2>Pagos de este mes</h2><button data-act="tab" data-tab="reminders">${pb.live.length > 3 ? `Ver los ${pb.live.length}` : 'Ver todos'}</button></div>
+      ${upcoming.length ? upcoming.map(r => remCard(r)).join('') : `<div class="card">${emptyState('check', pb.paid.length ? '¡Ya pagaste todo lo de este mes!' : 'No tienes pagos pendientes este mes.', nextLater ? `<div class="small" style="margin-top:6px">Siguiente: <b>${esc(nextLater.title)}</b> el ${D.short(nextLater.dueDate)} · ${M(amountOf(nextLater))}</div><button class="btn" data-act="goUpcoming">${ic('calendar')}Ver próximos pagos</button>` : `<button class="btn" data-act="newReminder">${ic('plus')}Agregar recordatorio</button>`)}</div>`}
     </div>
 
     <div class="sec"><div class="sec-head"><h2>Movimientos recientes</h2><button data-act="openTxList">Ver todos</button></div>
@@ -1506,6 +1525,7 @@ function renderCalendar() {
   const monthRems = db.reminders.filter(r => D.ym(r.dueDate) === ui.calMonth);
   const pend = sum(monthRems.filter(r => r.status !== 'paid' && reservesCash(r)), amountOf), paid = sum(monthRems.filter(r => r.status === 'paid'), amountOf);
   const dayR = remBy[ui.calDay] || [], dayT = (txBy[ui.calDay] || []).filter(t => !t.reminderId), dayCuts = cuts[ui.calDay] || [];
+  const agenda = monthRems.filter(r => r.status === 'paid' || amountOf(r) > 0).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || (a.status === 'paid') - (b.status === 'paid'));
   $('#view-calendar').innerHTML = `
     <div class="card">
       <div class="cal-head"><h2>${esc(D.monthName(ui.calMonth))}</h2>
@@ -1524,6 +1544,9 @@ function renderCalendar() {
       ${dayR.map(r => remCard(r)).join('')}
       ${dayT.length ? `<div class="card" style="padding:8px 10px"><div class="list">${dayT.map(txRow).join('')}</div></div>` : ''}
       ${!dayR.length && !dayT.length && !dayCuts.length ? `<div class="card">${emptyState('calendar', 'Nada programado para este día.', `<button class="btn" data-act="newReminder" data-date="${ui.calDay}">${ic('plus')}Programar un pago</button>`)}</div>` : ''}
+    </div>
+    <div class="sec"><div class="sec-head"><h2>Agenda de ${esc(D.monthName(ui.calMonth).split(' ')[0].toLowerCase())}</h2><span class="muted small">${plural(agenda.length, 'pago', 'pagos')}</span></div>
+      ${agenda.length ? agenda.map(r => remCard(r, { compact: true })).join('') : `<div class="card">${emptyState('calendar', 'Sin pagos programados en este mes.')}</div>`}
     </div>`;
 }
 
@@ -1577,24 +1600,38 @@ function renderStats() {
 }
 
 function renderReminders() {
-  const by = { pending: [], overdue: [], paid: [] };
-  db.reminders.forEach(r => by[statusOf(r)].push(r));
-  const open = openList(), end = Cycle.of(D.today()).end, inCycle = obligationsUntil(end);
-  const lists = { pending: open, overdue: open.filter(r => statusOf(r) === 'overdue'), paid: by.paid.sort((a, b) => (b.paidAt || '').localeCompare(a.paidAt || '')).slice(0, 80) };
-  const list = lists[ui.remFilter] || open, overdueN = lists.overdue.filter(r => amountOf(r) > 0).length;
+  const pb = payBuckets(), today = D.today(), ym = D.ym(today), mName = D.monthName(ym).split(' ')[0].toLowerCase();
+  const toPay = sum(pb.live, amountOf), paidAmt = sum(pb.paid, amountOf), pct = toPay + paidAmt > 0 ? paidAmt / (toPay + paidAmt) * 100 : 0;
+  const paidAll = db.reminders.filter(r => r.status === 'paid').sort((a, b) => b.dueDate.localeCompare(a.dueDate) || (b.paidAt || '').localeCompare(a.paidAt || '')).slice(0, 60);
   const f = (id, label, n) => `<button class="chip ${ui.remFilter === id ? 'on' : ''}" data-act="remFilter" data-f="${id}">${label} <span class="n">${n}</span></button>`;
+  const on = Notify.on(), canAsk = Notify.possible();
+  let body = '';
+  if (ui.remFilter === 'upcoming') {
+    body = pb.later.length ? hint('muted', 'calendar', 'Estos pagos son de meses siguientes. Pasan a “Este mes” cuando empieza su mes; si quieres, puedes adelantarlos.') + `<div style="margin-top:6px">${groupByMonth(pb.later)}</div>`
+      : `<div class="card">${emptyState('calendar', 'No hay pagos programados para los próximos meses.')}</div>`;
+  } else if (ui.remFilter === 'overdue') {
+    body = pb.overdue.length ? pb.overdue.map(r => remCard(r)).join('') : `<div class="card">${emptyState('check', 'Sin pagos vencidos. ¡Vas al día!')}</div>`;
+  } else if (ui.remFilter === 'paid') {
+    body = paidAll.length ? groupByMonth(paidAll) : `<div class="card">${emptyState('clock', 'Todavía no has marcado pagos.')}</div>`;
+  } else {
+    const nextLater = pb.later.find(r => amountOf(r) > 0);
+    body = pb.now.length ? pb.now.map(r => remCard(r)).join('')
+      : `<div class="card">${emptyState('check', pb.paid.length ? `¡Ya pagaste todo lo de ${mName}!` : `No tienes pagos pendientes en ${mName}.`, nextLater ? `<div class="small" style="margin-top:6px">Siguiente: <b>${esc(nextLater.title)}</b> el ${D.short(nextLater.dueDate)}</div><button class="btn" data-act="remFilter" data-f="upcoming">${ic('calendar')}Ver próximos pagos</button>` : '')}</div>`;
+  }
   $('#view-reminders').innerHTML = `
     <div class="card hero" style="background:radial-gradient(120% 90% at 0% 0%,rgba(255,183,3,.14),transparent 60%),var(--surface)">
-      <div class="lbl">Por pagar hasta el ${D.short(end)} (fin de ${Cycle.noun()})</div>
-      <div class="big num">${bigMoney(sum(inCycle, amountOf))}</div>
-      <small class="muted" style="font-size:12.5px;display:block;margin-top:8px">${plural(inCycle.length, 'pago', 'pagos')}${overdueN ? ` · <span class="c-ex">${plural(overdueN, 'vencido', 'vencidos')}</span>` : ''} · ${M(sum(pendingRems().filter(reservesCash), amountOf))} en total pendiente</small>
+      <div class="lbl">Por pagar en ${mName}</div>
+      <div class="big num">${bigMoney(toPay)}</div>
+      <div class="meter" style="background:rgba(248,250,252,.07)" role="img" aria-label="${Math.round(pct)}% de los pagos del mes ya está pagado"><i style="width:${pct}%"></i></div>
+      <small class="muted" style="font-size:12.5px;display:block">${paidAmt ? `Ya pagaste ${M(paidAmt)} · ` : ''}${plural(pb.live.length, 'pago pendiente', 'pagos pendientes')}${pb.overdue.length ? ` · <span class="c-ex">${plural(pb.overdue.length, 'vencido', 'vencidos')}</span>` : ''}</small>
     </div>
+    ${!on && canAsk ? `<div class="banner info">${ic('bell')}<div class="grow"><b>Activa los avisos</b> y Flux te recordará cada pago en tu celular.</div><button data-act="notifOpen">Activar</button></div>` : ''}
     <div class="save-row" style="margin-top:12px">
       <button class="btn primary grow" data-act="newReminder">${ic('plus')}Nuevo pago</button>
-      <button class="btn grow" data-act="calAll">${ic('calplus')}Agendar todos</button>
+      <button class="btn grow" data-act="notifOpen">${ic('bell')}${on ? 'Avisos activos' : 'Avisos'}</button>
     </div>
-    <div class="sec"><div class="chips" role="tablist">${f('pending', 'Por pagar', open.length)}${f('overdue', 'Vencidos', lists.overdue.length)}${f('paid', 'Pagados', by.paid.length)}</div></div>
-    <div style="margin-top:14px">${list.length ? list.map(r => remCard(r)).join('') : `<div class="card">${emptyState(ui.remFilter === 'paid' ? 'clock' : 'check', ui.remFilter === 'paid' ? 'Todavía no has marcado pagos.' : ui.remFilter === 'overdue' ? 'Sin pagos vencidos. ¡Vas al día!' : 'No hay pagos pendientes.')}</div>`}</div>`;
+    <div class="sec"><div class="chips" role="tablist">${f('month', 'Este mes', pb.now.length)}${f('upcoming', 'Próximos', pb.later.length)}${f('overdue', 'Vencidos', pb.overdue.length)}${f('paid', 'Pagados', pb.paid.length)}</div></div>
+    <div style="margin-top:14px">${body}</div>`;
 }
 
 const RENDER = { home: renderHome, calendar: renderCalendar, stats: renderStats, reminders: renderReminders };
@@ -1879,7 +1916,7 @@ function remSubmit() {
   const isNew = !f.id, r = Actions.saveReminder({ ...f, amountCents: cents });
   ui.calDay = r.dueDate; ui.calMonth = D.ym(r.dueDate);
   closeSheet(); commit(); toast(isNew ? 'Recordatorio creado' : 'Recordatorio actualizado');
-  if (isNew) setTimeout(() => openCalSheet(r.id, true), 420);
+  if (isNew && !Notify.on() && Notify.possible() && !db.meta.askedNotify) { db.meta.askedNotify = true; Store.save(db); setTimeout(() => openNotif({ first: true }), 420); }
 }
 
 /* --- Pagar un recordatorio --- */
@@ -1892,7 +1929,7 @@ function openPay(id) {
   const def = list.find(a => a.id === r.accountId) || defaultPayAccount() || list[0];
   payf = { id, date: D.today(), accountId: def.id };
   const amt = amountOf(r), nd = r.recurrence.freq !== 'none' && !(r.kind === 'card') ? nextDue(r) : null;
-  openSheet('pay', toCard ? 'Pagar tarjeta' : 'Registrar pago', `<div class="sh-body">
+  openSheet('pay', isFuture(r) ? 'Adelantar pago' : toCard ? 'Pagar tarjeta' : 'Registrar pago', `<div class="sh-body">
     <div class="summary"><div style="min-width:0"><div style="font-weight:650">${esc(r.title)}</div><div class="t">${esc(remSub(r))}</div></div><span class="badge ${isEstimate(r) ? 'info' : statusOf(r)}">${isEstimate(r) ? 'Estimado' : STATUS_LABEL[statusOf(r)]}</span></div>
     ${r.kind === 'card' && r.auto ? hint('info', 'card', isEstimate(r) ? 'Monto estimado: el corte aún no llega. Usa el de tu estado de cuenta si ya lo tienes.' : 'Pago para no generar intereses calculado por Flux con tus compras de contado. Compáralo con tu estado de cuenta.') : ''}
     <div class="field"><label for="pAmount">Monto pagado</label><input class="input num" id="pAmount" inputmode="decimal" value="${Money.toInput(amt)}" style="font-size:22px;font-weight:700;min-height:56px"><div class="err" id="eP"></div></div>
@@ -1933,7 +1970,7 @@ function openRemMenu(id) {
   openSheet('remMenu', r.title, `<div class="sh-body">
     <div class="summary"><div style="min-width:0"><div class="t">${esc(remSub(r))}</div><div class="v">${M(amt)}</div>${r.notes ? `<div class="t" style="margin-top:4px">${esc(r.notes)}</div>` : ''}</div><span class="badge ${st}">${STATUS_LABEL[st]}</span></div>
     <div class="menu">
-      ${st !== 'paid' ? (amt > 0 ? item('payOpen', 'check', 'Marcar como pagado', normal ? 'Crea el gasto y lo descuenta de la cuenta' : 'Registra el pago a la tarjeta') : '') + item('calOpen', 'calplus', 'Agendar en calendario', 'Google Calendar o archivo .ics') + (normal ? item('remEdit', 'pencil', 'Editar', '') : '')
+      ${st !== 'paid' ? (amt > 0 ? item('payOpen', 'check', isFuture(r) ? 'Adelantar pago' : 'Marcar como pagado', normal ? 'Crea el gasto y lo descuenta de la cuenta' : 'Registra el pago a la tarjeta') : '') + item('calOpen', 'calplus', 'Agregar a otro calendario', 'Google Calendar o archivo .ics, por si también lo quieres ahí') + (normal ? item('remEdit', 'pencil', 'Editar', '') : '')
         : item('remUnpay', 'repeat', 'Deshacer pago', r.transactionId ? 'Elimina el movimiento y vuelve a pendiente' : 'Vuelve a pendiente')}
       ${r.cardAccountId && acc(r.cardAccountId) ? item('remViewCard', 'card', 'Ver tarjeta', acc(r.cardAccountId).name) : ''}
       ${r.kind === 'msi' && r.sourceTxId ? item('remViewTx', 'bag', 'Ver la compra', '') : ''}
@@ -2184,8 +2221,9 @@ function openSettings(back = null, focus = '') {
       ${Sec.available() ? (s.pin ? item('pinChange', 'lock', '#00F59B', 'Cambiar PIN', 'Bloqueo activo al abrir la app') + item('pinRemove', 'lock', '#FF4D6D', 'Quitar PIN', '') : item('pinSet', 'lock', '#00F59B', 'Bloquear con PIN', '4 dígitos al abrir la app'))
         : `<div class="item"><span class="avatar" style="--c:#64748B">${ic('lock')}</span><span class="mid"><b>Bloqueo con PIN</b><small>Disponible al abrir Flux desde su dirección https</small></span></div>`}
       <button class="item" data-act="toggleMask"><span class="mid"><b>Iniciar con montos ocultos</b><small>Muestra ${esc(Money.symbol())} •••• hasta que toques el ojo</small></span><span class="switch ${s.maskOnStart ? 'on' : ''}"></span></button>
-      <button class="item" data-act="toggleNotif" ${canNotify ? '' : 'disabled style="opacity:.5"'}><span class="mid"><b>Avisos de pagos al abrir la app</b><small>${canNotify ? 'Pagos que vencen hoy o mañana' : 'Este navegador no admite notificaciones'}</small></span><span class="switch ${s.notifications && canNotify && Notification.permission === 'granted' ? 'on' : ''}"></span></button>
     </div>
+    <span class="lab">Avisos</span>
+    <div class="menu">${item('notifOpen', 'bell', '#FFB703', 'Avisos de pagos', Notify.on() ? `Activos · ${NOTIFY_DAYS[s.notifyDays] || NOTIFY_DAYS[1]}` : canNotify ? 'Desactivados' : 'Este navegador no admite avisos')}</div>
     ${standalone ? '' : `<span class="lab">Instalación</span><div class="menu">${ui.deferredInstall ? item('install', 'download', '#00F59B', 'Instalar Flux', 'Añádela a tu pantalla de inicio')
       : `<div class="item"><span class="avatar" style="--c:#00F59B">${ic(ios ? 'share' : 'download')}</span><span class="mid"><b>Instalar en tu teléfono</b><small>${ios ? 'En Safari: Compartir → “Agregar a inicio”' : 'En Chrome: menú ⋮ → “Instalar app”'}</small></span></div>`}</div>`}
     <span class="lab">Respaldo y datos</span>
@@ -2193,13 +2231,34 @@ function openSettings(back = null, focus = '') {
       ${item('exportJson', 'download', '#5B8DEF', 'Exportar respaldo (.json)', `${plural(db.transactions.length, 'movimiento', 'movimientos')} · ${plural(db.reminders.length, 'recordatorio', 'recordatorios')}`)}
       ${item('importJson', 'upload', '#5B8DEF', 'Importar respaldo', 'Acepta respaldos de Flux 1 y 2; reemplaza los datos actuales')}
       ${item('exportCsv', 'list', '#A3E635', 'Exportar movimientos (.csv)', 'Para Excel o Google Sheets')}
+      ${item('calAll', 'calplus', '#5B8DEF', 'Exportar pagos a otro calendario (.ics)', 'Opcional: Google, Apple u Outlook')}
       ${item('loadDemo', 'spark', '#FFB703', 'Cargar datos de ejemplo', 'Reemplaza los datos actuales')}
       <button class="item danger" data-act="startClean"><span class="avatar" style="--c:#FF4D6D">${ic('trash')}</span><span class="mid"><b>Borrar todo y empezar en limpio</b><small>No se puede deshacer</small></span></button>
     </div>
     <input type="file" id="importFile" accept="application/json,.json" hidden>
-    <p class="dim" style="font-size:12px;text-align:center;margin-top:18px">Flux 2.0 · Datos guardados solo en este dispositivo${dirtyN ? `<br>${plural(dirtyN, 'cambio listo', 'cambios listos')} para sincronizar cuando conectes la nube` : ''}</p>
+    <p class="dim" style="font-size:12px;text-align:center;margin-top:18px">Flux 2.1 · Datos guardados solo en este dispositivo${dirtyN ? `<br>${plural(dirtyN, 'cambio listo', 'cambios listos')} para sincronizar cuando conectes la nube` : ''}</p>
   </div>`, back);
   if (focus === 'ant') setTimeout(() => { const el = $('#antSec'); if (el) el.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' }); }, 380);
+}
+/* --- Avisos de pagos --- */
+const NOTIFY_DAYS = { 0: 'el mismo día', 1: '1 día antes', 3: '3 días antes' };
+function openNotif(opt = {}) {
+  const s = db.settings, on = Notify.on(), ios = /iphone|ipad|ipod/i.test(navigator.userAgent), standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const blocked = 'Notification' in window && Notification.permission === 'denied';
+  openSheet('notif', opt.first ? '¿Quieres que Flux te avise?' : 'Avisos de pagos', `<div class="sh-body">
+    <p class="muted" style="font-size:14px;line-height:1.45;margin:2px 2px 6px">Flux te manda un aviso a tu celular cuando se acerca un pago, el día que vence y si se te pasó. Al tocarlo se abre el pago listo para registrarlo.</p>
+    ${!Notify.possible() ? hint('muted', 'alert', ios && !standalone ? 'En iPhone, primero instala Flux: en Safari toca Compartir → “Agregar a inicio”, ábrela desde ese ícono y activa aquí los avisos.' : 'Este navegador no permite avisos. Abre Flux en Chrome (Android) o instálala en tu pantalla de inicio.')
+      : `<button class="toggle-row" data-act="notifToggle" ${blocked ? 'disabled' : ''}><span><b>Avisos de pagos</b><small>${blocked ? 'Bloqueados en tu navegador' : on ? 'Activos' : 'Desactivados'}</small></span><span class="switch ${on ? 'on' : ''}"></span></button>
+      ${blocked ? hint('red', 'alert', 'Bloqueaste los avisos de Flux. Para activarlos: en Chrome toca el candado junto a la dirección → Permisos → Notificaciones → Permitir; en la app instalada, mantén presionado el ícono → Información de la app → Notificaciones.') : ''}
+      <span class="lab">Avisarme</span>
+      <div class="chips wrap">${Object.entries(NOTIFY_DAYS).map(([v, l]) => `<button class="chip ${String(s.notifyDays) === v ? 'on' : ''}" data-act="setNotifyDays" data-v="${v}">${cap(l)}</button>`).join('')}</div>
+      <div id="notifStatus" style="margin-top:6px"></div>
+      ${on ? `<button class="btn block" style="margin-top:14px" data-act="notifTest">${ic('bell')}Enviar un aviso de prueba</button>` : ''}`}
+    ${hint('muted', 'clock', 'Los avisos con la app cerrada los programa tu teléfono: suelen llegar una o varias veces al día, no a una hora exacta. Cada vez que abres Flux también revisa lo que vence.')}
+    ${opt.first ? `<button class="btn ghost block" style="margin-top:10px" data-act="closeSheet">Ahora no</button>` : ''}
+  </div>`, opt.back || null);
+  ui.form = null; ui.onPick = null;
+  Notify.status().then(st => { const el = $('#notifStatus'); if (el && ui.sheet === 'notif') el.innerHTML = hint(st.ok ? 'green' : 'muted', st.ok ? 'check' : 'phone', st.text); });
 }
 function confirmSheet({ title, body, label, danger, onYes, back = null }) {
   openSheet('confirm', title, `<div class="sh-body"><p class="muted" style="font-size:14.5px;line-height:1.5">${body}</p>
@@ -2349,7 +2408,7 @@ async function lockKey(k) {
 }
 function unlock() {
   ui.locked = false; document.body.classList.remove('locked'); $('#lock').hidden = true; $('#lock').innerHTML = '';
-  render(); runPendingAction();
+  render(); runPendingAction(); Notify.check();
 }
 function lockForgot() {
   $('#lock').innerHTML = `<div class="in"><div class="logo">${LOGO}</div><h2>¿Olvidaste tu PIN?</h2>
@@ -2363,7 +2422,10 @@ function lockForgot() {
 const byRem = id => db.reminders.find(r => r.id === id);
 function runPendingAction() {
   const a = ui.pendingAction; ui.pendingAction = null; if (!a) return;
-  setTimeout(() => { if (a === 'expense' || a === 'income') openTx({ type: a }); else if (a === 'reminder') openReminderForm(); else if (a === 'simulate') openSim(); }, 250);
+  setTimeout(() => {
+    if (a === 'expense' || a === 'income') openTx({ type: a }); else if (a === 'reminder') openReminderForm(); else if (a === 'simulate') openSim();
+    else if (a.startsWith('pay:')) { const r = rem(a.slice(4)); switchTab('reminders'); if (r && r.status !== 'paid') openPay(r.id); else toast('Ese pago ya está registrado'); }
+  }, 250);
 }
 const ACT = {
   tab: el => switchTab(el.dataset.tab),
@@ -2488,12 +2550,20 @@ const ACT = {
   antDel: el => { db.settings.antPresets = db.settings.antPresets.filter(p => p.id !== el.dataset.id); commit(); openSettings(null, 'ant'); },
   antAdd: () => { const label = readVal('antLabel').trim(), cents = Money.parse(readVal('antAmtNew')); $('#antLabel').classList.toggle('bad', !label); $('#antAmtNew').classList.toggle('bad', !(cents > 0)); if (!label || !(cents > 0)) return buzz(40); if (db.settings.antPresets.length >= 8) return toast('Máximo 8 accesos rápidos'); db.settings.antPresets.push({ id: uid('a'), label, amountCents: cents, categoryId: 'coffee' }); commit(); openSettings(null, 'ant'); },
   toggleMask: el => { db.settings.maskOnStart = !db.settings.maskOnStart; Store.save(db); el.querySelector('.switch').classList.toggle('on', db.settings.maskOnStart); buzz(); },
-  toggleNotif: async () => {
-    if (!('Notification' in window)) return;
-    if (db.settings.notifications && Notification.permission === 'granted') db.settings.notifications = false;
-    else { const p = await Notification.requestPermission(); db.settings.notifications = p === 'granted'; if (p !== 'granted') toast('Permiso de notificaciones no concedido'); else { db.meta.lastNotified = null; notifyDue(); } }
-    Store.save(db); openSettings();
+  notifOpen: () => openNotif({ back: ui.sheet === 'settings' ? () => openSettings() : null }),
+  notifToggle: async () => {
+    const back = ui.sheetBack;
+    if (Notify.on()) { db.settings.notifications = false; Store.save(db); await Notify.periodic(); await Notify.sync(); toast('Avisos desactivados'); }
+    else {
+      let p = 'denied'; try { p = await Notification.requestPermission(); } catch (e) {}
+      db.settings.notifications = p === 'granted'; db.meta.askedNotify = true; Store.save(db);
+      if (p === 'granted') { await Notify.periodic(); await Notify.check(); toast('Avisos activados'); buzz(20); } else toast('No se concedió el permiso para avisos');
+    }
+    render(); openNotif({ back });
   },
+  setNotifyDays: el => { db.settings.notifyDays = +el.dataset.v; Store.save(db); Notify.sync(); $$('[data-act="setNotifyDays"]').forEach(b => b.classList.toggle('on', b === el)); buzz(); },
+  notifTest: async () => { const ok = await Notify.test(); toast(ok ? 'Aviso de prueba enviado: revisa tus notificaciones' : 'No se pudo mostrar el aviso en este navegador'); },
+  goUpcoming: () => { ui.remFilter = 'upcoming'; switchTab('reminders'); },
   pinSet: () => openPin('set', () => openSettings()), pinChange: () => openPin('change', () => openSettings()), pinRemove: () => openPin('remove', () => openSettings()),
   pinKey: el => pinKey(el.dataset.k),
   lockKey: el => lockKey(el.dataset.k), lockForgot, lockCancel: () => paintLock(),
@@ -2573,20 +2643,68 @@ document.addEventListener('keydown', e => {
   sh.addEventListener('touchend', () => { if (y0 === null) return; sh.style.transition = ''; sh.style.transform = ''; if (dy > 110) closeSheet(); y0 = null; });
 })();
 
-/* ---------- 16. PWA: instalación, offline y avisos ---------- */
-async function notifyDue() {
-  try {
-    if (!db || ui.locked || !db.settings.notifications || !('Notification' in window) || Notification.permission !== 'granted') return;
-    const today = D.today(); if (db.meta.lastNotified === today) return;
-    const due = openList().filter(r => D.diff(r.dueDate, today) <= 1 && amountOf(r) > 0); if (!due.length) return;
-    const title = due.length === 1 ? `${due[0].title}: ${dueText(due[0]).toLowerCase()}` : `Tienes ${due.length} pagos por atender`;
-    const body = due.slice(0, 4).map(r => `${r.title} · ${Money.fmt(amountOf(r), { show: !db.settings.maskOnStart })} · ${dueText(r)}`).join('\n');
-    const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
-    const opts = { body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'flux-due', data: { url: './?tab=reminders' } };
-    if (reg) await reg.showNotification(title, opts); else new Notification(title, opts);
-    db.meta.lastNotified = today; Store.save(db);
-  } catch (e) { /* los avisos son opcionales */ }
-}
+/* ---------- 16. PWA: instalación, offline y avisos ----------
+   Los avisos los muestra el service worker (sw.js). Como el service worker
+   no puede leer localStorage, la app le deja una "agenda" mínima en Cache
+   Storage (flux-data/agenda.json). El service worker la revisa:
+   - cada vez que abres Flux (mensaje 'flux-check'), y
+   - con la app cerrada, mediante Periodic Background Sync (Chrome Android
+     con la app instalada; el teléfono decide la frecuencia).
+   Cada pago avisa una sola vez por etapa: antes, el día que vence y vencido. */
+const Notify = {
+  DATA: 'flux-data', _t: null,
+  possible: () => 'Notification' in window && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol),
+  on: () => !!(db && db.settings.notifications && 'Notification' in window && Notification.permission === 'granted'),
+  async reg() { try { return 'serviceWorker' in navigator ? (await navigator.serviceWorker.getRegistration()) || null : null; } catch (e) { return null; } },
+  worker(reg) { return reg ? reg.active || reg.waiting || reg.installing : null; },
+  agenda() {
+    const until = D.add(D.today(), 45), days = db.settings.notifyDays ?? 1;
+    return { v: 1, enabled: Notify.on(), days, masked: !!db.settings.maskOnStart, updatedAt: nowIso(),
+      items: openList().filter(r => r.dueDate <= until && amountOf(r) > 0).map(r => ({ id: r.id, title: r.title, amount: Money.fmt(amountOf(r), { show: true }), due: r.dueDate })) };
+  },
+  async sync() {
+    if (!db || !('caches' in window)) return;
+    try {
+      const c = await caches.open(Notify.DATA);
+      await c.put('agenda.json', new Response(JSON.stringify(Notify.agenda()), { headers: { 'content-type': 'application/json' } }));
+      const pb = payBuckets(), n = pb.overdue.length + pb.live.filter(r => r.dueDate === D.today()).length;
+      if (navigator.setAppBadge) { if (n) navigator.setAppBadge(n).catch(() => {}); else if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {}); }
+    } catch (e) { /* almacenamiento no disponible */ }
+  },
+  later() { clearTimeout(Notify._t); Notify._t = setTimeout(() => Notify.sync(), 600); },
+  async check() {
+    if (!db || ui.locked) return;
+    await Notify.sync();
+    const w = Notify.worker(await Notify.reg()); if (w && Notify.on()) w.postMessage({ type: 'flux-check' });
+  },
+  async periodic() {
+    const reg = await Notify.reg(); if (!reg || !('periodicSync' in reg)) return 'unsupported';
+    try {
+      if (!Notify.on()) { await reg.periodicSync.unregister('flux-due'); return 'off'; }
+      const st = await navigator.permissions.query({ name: 'periodic-background-sync' });
+      if (st.state !== 'granted') return 'denied';
+      await reg.periodicSync.register('flux-due', { minInterval: 6 * 60 * 60 * 1000 });
+      return 'ok';
+    } catch (e) { return 'error'; }
+  },
+  async status() {
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent), standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+    if (!Notify.possible()) return { ok: false, text: 'Este navegador no permite avisos.' };
+    if (!Notify.on()) return { ok: false, text: 'Actívalos para recibir los avisos en tu celular.' };
+    const p = await Notify.periodic();
+    if (p === 'ok') return { ok: true, text: 'Listo: te llegarán avisos aunque Flux esté cerrada.' };
+    if (!standalone) return { ok: false, text: 'Por ahora te avisa cuando abres Flux. Instálala en tu pantalla de inicio para recibir avisos con la app cerrada.' };
+    if (ios) return { ok: false, text: 'En iPhone, Flux te avisa cada vez que la abres. Los avisos con la app cerrada en iPhone necesitan un servidor de avisos (lo podemos agregar después).' };
+    return { ok: false, text: 'Te avisa cada vez que abres Flux. Tu teléfono aún no permite revisiones con la app cerrada; suele activarse después de usar la app instalada unos días.' };
+  },
+  async test() {
+    try {
+      const reg = await Notify.reg(), opts = { body: 'Así te llegarán tus recordatorios de pago.', icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', tag: 'flux-test' };
+      if (reg) await reg.showNotification('Flux · aviso de prueba', opts); else new Notification('Flux · aviso de prueba', opts);
+      return true;
+    } catch (e) { return false; }
+  }
+};
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); ui.deferredInstall = e; if (ui.tab === 'home' && db) renderHome(); });
 window.addEventListener('appinstalled', () => { ui.deferredInstall = null; toast('Flux se instaló en tu dispositivo'); render(); });
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
@@ -2595,7 +2713,8 @@ document.addEventListener('visibilitychange', () => {
   if (!db) return;
   if (document.hidden) { ui.hiddenAt = Date.now(); return; }
   if (db.settings.pin && db.settings.onboarded && !ui.locked && ui.hiddenAt && Date.now() - ui.hiddenAt > 60000) showLock();
-  if (D.today() !== lastDay) { lastDay = D.today(); bump(); if (reconcile()) Store.save(db); render(); notifyDue(); }
+  if (D.today() !== lastDay) { lastDay = D.today(); bump(); if (reconcile()) Store.save(db); render(); }
+  if (!ui.locked) Notify.check();
 });
 
 /* ---------- Arranque ---------- */
@@ -2609,12 +2728,13 @@ document.addEventListener('visibilitychange', () => {
   const q = new URLSearchParams(location.search), tab = q.get('tab'), action = q.get('action');
   if (TABS.includes(tab)) ui.tab = tab;
   if (['expense', 'income', 'reminder', 'simulate'].includes(action)) ui.pendingAction = action;
+  if (q.get('pay')) { ui.pendingAction = 'pay:' + q.get('pay'); ui.tab = 'reminders'; }
   if (q.toString()) history.replaceState(null, '', location.pathname);
   $('#view-' + ui.tab).classList.add('active'); render();
   if (!db.settings.onboarded) showOnboarding();
   else if (db.settings.pin && Sec.available()) showLock();
   else runPendingAction();
-  setTimeout(notifyDue, 1500);
+  setTimeout(() => { Notify.check(); if (Notify.on()) Notify.periodic(); }, 1500);
 })();
 </script>
 </body>

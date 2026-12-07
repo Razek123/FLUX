@@ -1,14 +1,15 @@
 /* Flux · Service Worker
    Cambia VERSION cada vez que publiques una actualización para que
    los teléfonos descarguen los archivos nuevos. */
-const VERSION = 'flux-v2.0.0';
-const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png'];
+const VERSION = 'flux-v2.1.0';
+const DATA = 'flux-data'; // agenda de avisos que deja la app (no se borra al actualizar)
+const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png', './icons/badge-96.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION && k !== DATA).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
   const req = e.request;
@@ -22,6 +23,42 @@ self.addEventListener('fetch', e => {
   /* Íconos y demás: primero caché */
   e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => { if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); } return res; })));
 });
+
+/* ---------- Avisos de pagos ----------
+   La app guarda en Cache Storage (flux-data/agenda.json) los pagos pendientes
+   de los próximos 45 días. Aquí se revisan y se avisa una sola vez por etapa:
+   'pre' (N días antes), 'today' (el día que vence) y 'over' (vencido, hasta 3 días). */
+const pad = n => String(n).padStart(2, '0');
+const isoDay = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const dayDiff = (a, b) => { const [y1, m1, d1] = a.split('-').map(Number), [y2, m2, d2] = b.split('-').map(Number); return Math.round((new Date(y1, m1 - 1, d1) - new Date(y2, m2 - 1, d2)) / 864e5); };
+async function readJSON(cache, key, fallback) { try { const r = await cache.match(key); return r ? await r.json() : fallback; } catch (e) { return fallback; } }
+async function checkDue() {
+  const cache = await caches.open(DATA), agenda = await readJSON(cache, 'agenda.json', null);
+  if (!agenda || !Array.isArray(agenda.items)) return 0;
+  const today = isoDay(new Date()), sent = await readJSON(cache, 'notified.json', {}), oldest = isoDay(new Date(Date.now() - 60 * 864e5));
+  for (const k of Object.keys(sent)) if (sent[k] < oldest) delete sent[k];
+  let shown = 0, badge = 0;
+  for (const it of agenda.items) {
+    const n = dayDiff(it.due, today);
+    if (n <= 0) badge++;
+    if (!agenda.enabled || shown >= 5) continue;
+    const phase = n < 0 ? (n >= -3 ? 'over' : null) : n === 0 ? 'today' : n <= (agenda.days || 0) ? 'pre' : null;
+    if (!phase || sent[it.id + ':' + phase]) continue;
+    const when = n < 0 ? `venció hace ${-n} día${n === -1 ? '' : 's'}` : n === 0 ? 'vence hoy' : n === 1 ? 'vence mañana' : `vence en ${n} días`;
+    await self.registration.showNotification(`${it.title} ${when}`, {
+      body: (agenda.masked ? '' : it.amount + ' · ') + 'Toca para registrar el pago',
+      icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', tag: 'flux-' + it.id, renotify: true,
+      data: { url: './?pay=' + encodeURIComponent(it.id) }
+    });
+    sent[it.id + ':' + phase] = today; shown++;
+  }
+  await cache.put('notified.json', new Response(JSON.stringify(sent), { headers: { 'content-type': 'application/json' } }));
+  try { if (self.navigator.setAppBadge) { if (badge) await self.navigator.setAppBadge(badge); else await self.navigator.clearAppBadge(); } } catch (e) {}
+  return shown;
+}
+self.addEventListener('periodicsync', e => { if (e.tag === 'flux-due') e.waitUntil(checkDue()); });
+self.addEventListener('message', e => { if (e.data && e.data.type === 'flux-check') e.waitUntil(checkDue()); });
+
 self.addEventListener('notificationclick', e => {
   e.notification.close();
   const url = new URL((e.notification.data && e.notification.data.url) || './', self.registration.scope).href;
