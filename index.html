@@ -635,7 +635,7 @@ const Store = {
           { id: 'a1', label: 'Café', amountCents: 4500, categoryId: 'coffee' }, { id: 'a2', label: 'Snack', amountCents: 2500, categoryId: 'coffee' },
           { id: 'a3', label: 'Transporte', amountCents: 1200, categoryId: 'transport' }, { id: 'a4', label: 'Propina', amountCents: 2000, categoryId: 'other' }
         ],
-        budgets: {}, pin: null, onboarded: false, notifyDays: 1
+        budgets: {}, pin: null, onboarded: false, notifyDays: 1, notifyHour: 9
       },
       accounts: [], categories: DEFAULT_CATS.map(c => ({ ...c, system: !!c.system, emoji: '', createdAt: t, updatedAt: t })),
       transactions: [], reminders: [], envelopes: [],
@@ -2223,7 +2223,7 @@ function openSettings(back = null, focus = '') {
       <button class="item" data-act="toggleMask"><span class="mid"><b>Iniciar con montos ocultos</b><small>Muestra ${esc(Money.symbol())} •••• hasta que toques el ojo</small></span><span class="switch ${s.maskOnStart ? 'on' : ''}"></span></button>
     </div>
     <span class="lab">Avisos</span>
-    <div class="menu">${item('notifOpen', 'bell', '#FFB703', 'Avisos de pagos', Notify.on() ? `Activos · ${NOTIFY_DAYS[s.notifyDays] || NOTIFY_DAYS[1]}` : canNotify ? 'Desactivados' : 'Este navegador no admite avisos')}</div>
+    <div class="menu">${item('notifOpen', 'bell', '#FFB703', 'Avisos de pagos', Notify.on() ? `Activos · ${NOTIFY_DAYS[s.notifyDays] || NOTIFY_DAYS[1]}${Notify.pushReady() ? ' · ' + (s.notifyHour ?? 9) + ':00' : ''}` : canNotify ? 'Desactivados' : 'Este navegador no admite avisos')}</div>
     ${standalone ? '' : `<span class="lab">Instalación</span><div class="menu">${ui.deferredInstall ? item('install', 'download', '#00F59B', 'Instalar Flux', 'Añádela a tu pantalla de inicio')
       : `<div class="item"><span class="avatar" style="--c:#00F59B">${ic(ios ? 'share' : 'download')}</span><span class="mid"><b>Instalar en tu teléfono</b><small>${ios ? 'En Safari: Compartir → “Agregar a inicio”' : 'En Chrome: menú ⋮ → “Instalar app”'}</small></span></div>`}</div>`}
     <span class="lab">Respaldo y datos</span>
@@ -2236,7 +2236,7 @@ function openSettings(back = null, focus = '') {
       <button class="item danger" data-act="startClean"><span class="avatar" style="--c:#FF4D6D">${ic('trash')}</span><span class="mid"><b>Borrar todo y empezar en limpio</b><small>No se puede deshacer</small></span></button>
     </div>
     <input type="file" id="importFile" accept="application/json,.json" hidden>
-    <p class="dim" style="font-size:12px;text-align:center;margin-top:18px">Flux 2.1 · Datos guardados solo en este dispositivo${dirtyN ? `<br>${plural(dirtyN, 'cambio listo', 'cambios listos')} para sincronizar cuando conectes la nube` : ''}</p>
+    <p class="dim" style="font-size:12px;text-align:center;margin-top:18px">Flux 2.2 · Datos guardados solo en este dispositivo${dirtyN ? `<br>${plural(dirtyN, 'cambio listo', 'cambios listos')} para sincronizar cuando conectes la nube` : ''}</p>
   </div>`, back);
   if (focus === 'ant') setTimeout(() => { const el = $('#antSec'); if (el) el.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' }); }, 380);
 }
@@ -2252,9 +2252,11 @@ function openNotif(opt = {}) {
       ${blocked ? hint('red', 'alert', 'Bloqueaste los avisos de Flux. Para activarlos: en Chrome toca el candado junto a la dirección → Permisos → Notificaciones → Permitir; en la app instalada, mantén presionado el ícono → Información de la app → Notificaciones.') : ''}
       <span class="lab">Avisarme</span>
       <div class="chips wrap">${Object.entries(NOTIFY_DAYS).map(([v, l]) => `<button class="chip ${String(s.notifyDays) === v ? 'on' : ''}" data-act="setNotifyDays" data-v="${v}">${cap(l)}</button>`).join('')}</div>
-      <div id="notifStatus" style="margin-top:6px"></div>
+      ${Notify.pushReady() ? `<span class="lab">Hora del aviso</span>
+      <div class="chips wrap">${[7, 9, 13, 18, 21].map(h => `<button class="chip ${(s.notifyHour ?? 9) === h ? 'on' : ''}" data-act="setNotifyHour" data-v="${h}">${h}:00</button>`).join('')}</div>` : ''}
+      <div id="notifStatus" style="margin-top:6px">${on ? hint('muted', 'clock', 'Revisando…') : ''}</div>
       ${on ? `<button class="btn block" style="margin-top:14px" data-act="notifTest">${ic('bell')}Enviar un aviso de prueba</button>` : ''}`}
-    ${hint('muted', 'clock', 'Los avisos con la app cerrada los programa tu teléfono: suelen llegar una o varias veces al día, no a una hora exacta. Cada vez que abres Flux también revisa lo que vence.')}
+    ${hint('muted', 'shield', Notify.pushReady() ? 'Para avisarte con la app cerrada, Flux guarda en su servidor solo las fechas de aviso y tu hora preferida. Nombres y montos se quedan en tu teléfono.' : 'Los avisos con la app cerrada los programa tu teléfono: suelen llegar una o varias veces al día, no a una hora exacta. Cada vez que abres Flux también revisa lo que vence.')}
     ${opt.first ? `<button class="btn ghost block" style="margin-top:10px" data-act="closeSheet">Ahora no</button>` : ''}
   </div>`, opt.back || null);
   ui.form = null; ui.onPick = null;
@@ -2553,16 +2555,17 @@ const ACT = {
   notifOpen: () => openNotif({ back: ui.sheet === 'settings' ? () => openSettings() : null }),
   notifToggle: async () => {
     const back = ui.sheetBack;
-    if (Notify.on()) { db.settings.notifications = false; Store.save(db); await Notify.periodic(); await Notify.sync(); toast('Avisos desactivados'); }
+    if (Notify.on()) { db.settings.notifications = false; Store.save(db); await Notify.disablePush(); await Notify.periodic(); await Notify.sync(); toast('Avisos desactivados'); }
     else {
       let p = 'denied'; try { p = await Notification.requestPermission(); } catch (e) {}
       db.settings.notifications = p === 'granted'; db.meta.askedNotify = true; Store.save(db);
-      if (p === 'granted') { await Notify.periodic(); await Notify.check(); toast('Avisos activados'); buzz(20); } else toast('No se concedió el permiso para avisos');
+      if (p === 'granted') { await Notify.serverSync(null, true); await Notify.periodic(); await Notify.check(); toast('Avisos activados'); buzz(20); } else toast('No se concedió el permiso para avisos');
     }
     render(); openNotif({ back });
   },
   setNotifyDays: el => { db.settings.notifyDays = +el.dataset.v; Store.save(db); Notify.sync(); $$('[data-act="setNotifyDays"]').forEach(b => b.classList.toggle('on', b === el)); buzz(); },
-  notifTest: async () => { const ok = await Notify.test(); toast(ok ? 'Aviso de prueba enviado: revisa tus notificaciones' : 'No se pudo mostrar el aviso en este navegador'); },
+  setNotifyHour: el => { db.settings.notifyHour = +el.dataset.v; Store.save(db); Notify.sync(); $$('[data-act="setNotifyHour"]').forEach(b => b.classList.toggle('on', b === el)); buzz(); },
+  notifTest: async el => { el.disabled = true; const how = await Notify.test(); el.disabled = false; toast(how === 'push' ? 'Enviado desde el servidor: en unos segundos te llega el aviso' : how === 'local' ? 'Aviso de prueba enviado: revisa tus notificaciones' : 'No se pudo mostrar el aviso en este navegador'); },
   goUpcoming: () => { ui.remFilter = 'upcoming'; switchTab('reminders'); },
   pinSet: () => openPin('set', () => openSettings()), pinChange: () => openPin('change', () => openSettings()), pinRemove: () => openPin('remove', () => openSettings()),
   pinKey: el => pinKey(el.dataset.k),
@@ -2651,10 +2654,14 @@ document.addEventListener('keydown', e => {
    - con la app cerrada, mediante Periodic Background Sync (Chrome Android
      con la app instalada; el teléfono decide la frecuencia).
    Cada pago avisa una sola vez por etapa: antes, el día que vence y vencido. */
+/* Servidor de avisos (Web Push) para avisar con la app cerrada en Android
+   y iPhone. Vacío = solo avisos locales. Ver carpeta push/ del repositorio. */
+const PUSH_SERVER = '';
 const Notify = {
-  DATA: 'flux-data', _t: null,
+  DATA: 'flux-data', _t: null, _push: null,
   possible: () => 'Notification' in window && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol),
   on: () => !!(db && db.settings.notifications && 'Notification' in window && Notification.permission === 'granted'),
+  pushReady: () => !!PUSH_SERVER && 'PushManager' in window,
   async reg() { try { return 'serviceWorker' in navigator ? (await navigator.serviceWorker.getRegistration()) || null : null; } catch (e) { return null; } },
   worker(reg) { return reg ? reg.active || reg.waiting || reg.installing : null; },
   agenda() {
@@ -2662,13 +2669,21 @@ const Notify = {
     return { v: 1, enabled: Notify.on(), days, masked: !!db.settings.maskOnStart, updatedAt: nowIso(),
       items: openList().filter(r => r.dueDate <= until && amountOf(r) > 0).map(r => ({ id: r.id, title: r.title, amount: Money.fmt(amountOf(r), { show: true }), due: r.dueDate })) };
   },
+  /* Fechas en que el servidor debe despertar al teléfono: N días antes, el día y el día después */
+  pushDates(agenda) {
+    const today = D.today(), max = D.add(today, 60), out = new Set();
+    for (const it of agenda.items) for (const d of [agenda.days > 0 ? D.add(it.due, -agenda.days) : null, it.due, D.add(it.due, 1)]) if (d && d >= today && d <= max) out.add(d);
+    const overdue = agenda.items.some(it => it.due < today && it.due >= D.add(today, -3)); if (overdue) out.add(today);
+    return [...out].sort();
+  },
   async sync() {
     if (!db || !('caches' in window)) return;
     try {
-      const c = await caches.open(Notify.DATA);
-      await c.put('agenda.json', new Response(JSON.stringify(Notify.agenda()), { headers: { 'content-type': 'application/json' } }));
+      const c = await caches.open(Notify.DATA), agenda = Notify.agenda();
+      await c.put('agenda.json', new Response(JSON.stringify(agenda), { headers: { 'content-type': 'application/json' } }));
       const pb = payBuckets(), n = pb.overdue.length + pb.live.filter(r => r.dueDate === D.today()).length;
       if (navigator.setAppBadge) { if (n) navigator.setAppBadge(n).catch(() => {}); else if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {}); }
+      await Notify.serverSync(agenda);
     } catch (e) { /* almacenamiento no disponible */ }
   },
   later() { clearTimeout(Notify._t); Notify._t = setTimeout(() => Notify.sync(), 600); },
@@ -2676,6 +2691,38 @@ const Notify = {
     if (!db || ui.locked) return;
     await Notify.sync();
     const w = Notify.worker(await Notify.reg()); if (w && Notify.on()) w.postMessage({ type: 'flux-check' });
+  },
+  /* --- Web Push --- */
+  b64uToBytes(s) { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4)); return Uint8Array.from(b, c => c.charCodeAt(0)); },
+  async api(path, body) {
+    const r = await fetch(PUSH_SERVER + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+    const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status); return j;
+  },
+  async subscription(create) {
+    if (!Notify.pushReady()) return null;
+    const reg = await Notify.reg(); if (!reg) return null;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub && create) { const { publicKey } = await Notify.api('/vapid'); sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Notify.b64uToBytes(publicKey) }); }
+    return sub;
+  },
+  async serverSync(agenda, force) {
+    if (!Notify.pushReady() || !Notify.on() || !navigator.onLine) return false;
+    try {
+      const sub = await Notify.subscription(true); if (!sub) return false;
+      const payload = { subscription: sub.toJSON(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Mexico_City', hour: db.settings.notifyHour ?? 9, dates: Notify.pushDates(agenda || Notify.agenda()) };
+      const sig = JSON.stringify([payload.subscription.endpoint, payload.tz, payload.hour, payload.dates, D.today()]);
+      let last = ''; try { last = localStorage.getItem('flux.pushSig') || ''; } catch (e) {}
+      if (!force && sig === last) return true;
+      await Notify.api('/subscribe', payload);
+      try { localStorage.setItem('flux.pushSig', sig); } catch (e) {}
+      const c = await caches.open(Notify.DATA); await c.put('push.json', new Response(JSON.stringify({ server: PUSH_SERVER, tz: payload.tz, hour: payload.hour, dates: payload.dates })));
+      Notify._push = true; return true;
+    } catch (e) { Notify._push = false; return false; }
+  },
+  async disablePush() {
+    try { const sub = await Notify.subscription(false); if (sub) { const endpoint = sub.endpoint; await sub.unsubscribe(); if (PUSH_SERVER) await Notify.api('/unsubscribe', { endpoint }).catch(() => {}); } } catch (e) {}
+    try { localStorage.removeItem('flux.pushSig'); } catch (e) {}
+    Notify._push = null;
   },
   async periodic() {
     const reg = await Notify.reg(); if (!reg || !('periodicSync' in reg)) return 'unsupported';
@@ -2689,20 +2736,28 @@ const Notify = {
   },
   async status() {
     const ios = /iphone|ipad|ipod/i.test(navigator.userAgent), standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+    const hour = `${db.settings.notifyHour ?? 9}:00`;
     if (!Notify.possible()) return { ok: false, text: 'Este navegador no permite avisos.' };
     if (!Notify.on()) return { ok: false, text: 'Actívalos para recibir los avisos en tu celular.' };
+    if (Notify.pushReady()) {
+      const ok = await Notify.serverSync(null, true);
+      if (ok) return { ok: true, text: `Listo: te avisará a las ${hour} aunque Flux esté cerrada.${!standalone && !ios ? ' Te recomiendo instalarla en tu pantalla de inicio.' : ''}` };
+      if (!navigator.onLine) return { ok: false, text: 'Sin internet: los avisos se programarán cuando vuelvas a tener conexión.' };
+    }
     const p = await Notify.periodic();
-    if (p === 'ok') return { ok: true, text: 'Listo: te llegarán avisos aunque Flux esté cerrada.' };
+    if (p === 'ok') return { ok: true, text: 'Listo: te llegarán avisos aunque Flux esté cerrada (sin hora exacta).' };
     if (!standalone) return { ok: false, text: 'Por ahora te avisa cuando abres Flux. Instálala en tu pantalla de inicio para recibir avisos con la app cerrada.' };
-    if (ios) return { ok: false, text: 'En iPhone, Flux te avisa cada vez que la abres. Los avisos con la app cerrada en iPhone necesitan un servidor de avisos (lo podemos agregar después).' };
-    return { ok: false, text: 'Te avisa cada vez que abres Flux. Tu teléfono aún no permite revisiones con la app cerrada; suele activarse después de usar la app instalada unos días.' };
+    return { ok: false, text: 'Te avisa cada vez que abres Flux. No se pudo conectar con el servidor de avisos; vuelve a intentarlo con internet.' };
   },
   async test() {
     try {
+      if (Notify.pushReady()) { const sub = await Notify.subscription(true); if (sub) { await Notify.serverSync(null, true); await Notify.api('/test', { endpoint: sub.endpoint }); return 'push'; } }
+    } catch (e) { /* si el servidor falla, prueba local */ }
+    try {
       const reg = await Notify.reg(), opts = { body: 'Así te llegarán tus recordatorios de pago.', icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', tag: 'flux-test' };
       if (reg) await reg.showNotification('Flux · aviso de prueba', opts); else new Notification('Flux · aviso de prueba', opts);
-      return true;
-    } catch (e) { return false; }
+      return 'local';
+    } catch (e) { return ''; }
   }
 };
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); ui.deferredInstall = e; if (ui.tab === 'home' && db) renderHome(); });

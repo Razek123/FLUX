@@ -24,6 +24,16 @@ Funciona sin conexión y los datos se guardan solo en el dispositivo.
 | **Gasto hormiga gamificado**: cuánto llevas de menos que el ciclo anterior, con botón para apartarlo | Inicio |
 | **Bienvenida de 3 pasos** (cuentas, ciclo y privacidad) o datos de ejemplo de 6 meses | Primera vez que abres la app |
 
+## Novedades 2.2 · avisos con la app cerrada (Android y iPhone)
+
+- **Servidor de avisos** (carpeta `push/`, Cloudflare Workers gratis): cada hora revisa a quién le toca
+  aviso y le manda un push. Funciona con la app cerrada en Android y en iPhone (iOS 16.4 o más, con
+  Flux agregada a la pantalla de inicio).
+- **Hora del aviso** a elegir: 7:00, 9:00, 13:00, 18:00 o 21:00.
+- **Privacidad:** el servidor solo guarda la suscripción push del teléfono, la zona horaria, la hora y
+  las fechas con aviso. El push viaja vacío; el teléfono arma el texto con sus propios datos.
+- Si el servidor no responde, Flux sigue avisando al abrirla (y en Android, en segundo plano).
+
 ## Novedades 2.1
 
 - **Pagos por mes.** La pestaña Pagos muestra *Este mes* (incluye vencidos), *Próximos*, *Vencidos* y *Pagados*. Al pagar un recurrente, el siguiente se va a *Próximos* y regresa a *Este mes* cuando empieza su mes. Desde *Próximos* se puede **adelantar** un pago.

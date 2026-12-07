@@ -1,7 +1,7 @@
 /* Flux · Service Worker
    Cambia VERSION cada vez que publiques una actualización para que
    los teléfonos descarguen los archivos nuevos. */
-const VERSION = 'flux-v2.1.0';
+const VERSION = 'flux-v2.2.0';
 const DATA = 'flux-data'; // agenda de avisos que deja la app (no se borra al actualizar)
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png', './icons/badge-96.png'];
 
@@ -57,6 +57,32 @@ async function checkDue() {
   return shown;
 }
 self.addEventListener('periodicsync', e => { if (e.tag === 'flux-due') e.waitUntil(checkDue()); });
+
+/* Push del servidor de avisos (llega vacío). iPhone y Chrome exigen mostrar
+   siempre un aviso: si no hay pagos nuevos que avisar, se muestra un resumen. */
+self.addEventListener('push', e => {
+  e.waitUntil((async () => {
+    const shown = await checkDue();
+    if (shown) return;
+    const cache = await caches.open(DATA), agenda = await readJSON(cache, 'agenda.json', null), today = isoDay(new Date());
+    const pending = agenda && Array.isArray(agenda.items) ? agenda.items.filter(it => dayDiff(it.due, today) <= 0) : [];
+    await self.registration.showNotification(pending.length ? `Tienes ${pending.length} pago${pending.length === 1 ? '' : 's'} pendiente${pending.length === 1 ? '' : 's'}` : 'Flux · avisos activos', {
+      body: pending.length ? 'Toca para revisarlos en Flux.' : 'Tus avisos funcionan. No hay pagos por avisar ahora.',
+      icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', tag: 'flux-info', data: { url: './?tab=reminders' }
+    });
+  })());
+});
+/* Si el navegador renueva la suscripción, se vuelve a registrar en el servidor */
+self.addEventListener('pushsubscriptionchange', e => {
+  e.waitUntil((async () => {
+    const cache = await caches.open(DATA), cfg = await readJSON(cache, 'push.json', null);
+    if (!cfg || !cfg.server) return;
+    const key = e.oldSubscription && e.oldSubscription.options && e.oldSubscription.options.applicationServerKey;
+    const sub = e.newSubscription || (key ? await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }) : null);
+    if (!sub) return;
+    await fetch(cfg.server + '/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscription: sub.toJSON(), tz: cfg.tz, hour: cfg.hour, dates: cfg.dates }) });
+  })());
+});
 self.addEventListener('message', e => { if (e.data && e.data.type === 'flux-check') e.waitUntil(checkDue()); });
 
 self.addEventListener('notificationclick', e => {
