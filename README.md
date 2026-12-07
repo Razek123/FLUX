@@ -24,6 +24,14 @@ Funciona sin conexión y los datos se guardan solo en el dispositivo.
 | **Gasto hormiga gamificado**: cuánto llevas de menos que el ciclo anterior, con botón para apartarlo | Inicio |
 | **Bienvenida de 3 pasos** (cuentas, ciclo y privacidad) o datos de ejemplo de 6 meses | Primera vez que abres la app |
 
+## Novedades 2.3 · Inicio claro: cuánto es realmente tuyo
+- **Libre para gastar** es ahora el número grande: saldo de tus cuentas − apartados − pagos hasta tu fecha de corte. Una barra lo reparte en libre (verde), apartado (morado) y pagos (amarillo).
+- **Dónde está tu dinero**: tres totales que se tocan para filtrar (**Total**, **Bancos** y **Efectivo**) y, debajo, cada cuenta con su **saldo real** y su **libre** sin deslizar nada. Si un banco tiene apartados o pagos, se ve cuánto necesita de cada uno.
+- Las tarjetas de crédito aparecen como lo que debes, aparte del dinero propio.
+- Aviso cuando un apartado o un pago no tiene cuenta asignada, para que el libre de cada banco sea exacto. Los apartados nuevos se crean en tu cuenta principal.
+- Apartados en Inicio como un resumen; el detalle se abre en su propia lista.
+- Botón **?** en cada sección con una explicación corta.
+
 ## Novedades 2.2 · avisos con la app cerrada (Android y iPhone)
 
 - **Servidor de avisos** (carpeta `push/`, Cloudflare Workers gratis): cada hora revisa a quién le toca
