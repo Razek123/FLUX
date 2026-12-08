@@ -24,11 +24,11 @@ Funciona sin conexión y los datos se guardan solo en el dispositivo.
 | **Gasto hormiga gamificado**: cuánto llevas de menos que el ciclo anterior, con botón para apartarlo | Inicio |
 | **Bienvenida de 3 pasos** (cuentas, ciclo y privacidad) o datos de ejemplo de 6 meses | Primera vez que abres la app |
 
-## Novedades 2.4 · pagos claros
-- Al marcar un pago como pagado eliges **de dónde sale**: cada cuenta muestra su libre, y puedes usar dinero de un apartado si quieres (por defecto sale de tu libre).
-- **Así queda tu dinero**: antes de confirmar ves el saldo de la cuenta, tus pagos pendientes, el apartado (si lo usas) y tu libre para gastar, antes y después.
-- Un pago pendiente ya se resta de tu libre; al pagarlo, sale del saldo de la cuenta y deja de estar pendiente, así que no se descuenta dos veces. Si pagas más de lo previsto, o adelantas un pago, la diferencia sí sale de tu libre.
-- El aviso al pagar dice de qué cuenta salió y con cuánto libre quedas, con opción de deshacer.
+## Novedades 2.5 · el pago se descuenta al pagarlo
+- **Saldo libre** = lo que hay en tus cuentas menos tus apartados. Baja en el momento en que registras un gasto o marcas un pago como pagado, en la cuenta de la que salió.
+- **Después de tus pagos** = saldo libre menos lo que tienes por pagar (hasta tu fecha de corte, incluidos vencidos). Es la cifra segura para gastar y la que usan “¿Me alcanza?” y el presupuesto de hoy.
+- Cada banco muestra saldo, saldo libre, por pagar y después de pagos.
+- Al pagar eliges **de dónde sale** (cada cuenta muestra su libre, o puedes usar un apartado) y ves **Así queda tu dinero** antes de confirmar.
 
 ## Novedades 2.3 · Inicio claro: cuánto es realmente tuyo
 - **Libre para gastar** es ahora el número grande: saldo de tus cuentas − apartados − pagos hasta tu fecha de corte. Una barra lo reparte en libre (verde), apartado (morado) y pagos (amarillo).

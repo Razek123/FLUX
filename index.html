@@ -937,22 +937,23 @@ function envelopesReserved() { return sum(db.envelopes, e => { const a = acc(e.a
 function freeBalance() {
   return memo('free', () => {
     const end = horizonEnd(), list = obligationsUntil(end), reserved = sum(list, amountOf), env = envelopesReserved(), spend = spendableTotal();
-    return { liquid: liquidTotal(), spend, reserved, env, free: spend - reserved - env, count: list.length, end, debt: debtTotal() };
+    return { liquid: liquidTotal(), spend, reserved, env, avail: spend - env, free: spend - reserved - env, count: list.length, end, debt: debtTotal() };
   });
 }
-/* Dónde está tu dinero: por cuenta, saldo − apartados − pagos que salen de ella = libre.
-   Libre total = Σ libres de las cuentas que suman al libre − apartados y pagos sin cuenta. */
+/* Dónde está tu dinero, por cuenta: saldo libre = saldo − apartados (baja al pagar o gastar);
+   después de pagos = saldo libre − pagos por hacer desde esa cuenta.
+   Totales = Σ de las cuentas que suman al libre − apartados (y pagos) sin cuenta. */
 function moneyMap() {
   return memo('money', () => {
     const end = horizonEnd(), obl = obligationsUntil(end);
     const rows = liquidAccounts().map(a => {
       const bal = balOf(a.id), envs = db.envelopes.filter(e => e.accountId === a.id), dues = obl.filter(r => r.accountId === a.id);
       const env = sum(envs, e => e.savedCents), due = sum(dues, amountOf);
-      return { a, bal, env, envN: envs.length, due, dueN: dues.length, free: bal - env - due, counts: isSpendAcc(a), digital: a.type !== 'cash' };
+      return { a, bal, env, envN: envs.length, due, dueN: dues.length, avail: bal - env, free: bal - env - due, counts: isSpendAcc(a), digital: a.type !== 'cash' };
     });
     const ids = new Set(rows.map(r => r.a.id));
     const looseEnv = db.envelopes.filter(e => !ids.has(e.accountId)), looseDue = obl.filter(r => !ids.has(r.accountId));
-    const tot = list => ({ bal: sum(list, r => r.bal), env: sum(list, r => r.env), due: sum(list, r => r.due), free: sum(list.filter(r => r.counts), r => r.free), n: list.length });
+    const tot = list => ({ bal: sum(list, r => r.bal), env: sum(list, r => r.env), due: sum(list, r => r.due), avail: sum(list.filter(r => r.counts), r => r.avail), free: sum(list.filter(r => r.counts), r => r.free), n: list.length });
     return { rows, end, all: tot(rows), digital: tot(rows.filter(r => r.digital)), cash: tot(rows.filter(r => !r.digital)),
       looseEnv: sum(looseEnv, e => e.savedCents), looseEnvN: looseEnv.length, looseDue: sum(looseDue, amountOf), looseDueN: looseDue.length };
   });
@@ -1503,20 +1504,20 @@ function moneyRow(r) {
   const a = r.a, plain = !r.env && !r.due;
   return `<button class="mrow" data-act="accOpen" data-id="${a.id}">
     <div class="top">${accAvatar(a)}<div class="mid"><div class="t">${esc(a.name)}</div><div class="s">Saldo <b class="num" style="color:var(--text);font-weight:600">${Money.fmt(r.bal)}</b>${r.counts ? '' : ' · ahorro aparte'}</div></div>
-      <div class="r"><small>${r.counts ? 'Libre' : 'Disponible'}</small><b class="num ${r.free < 0 ? 'c-ex' : r.counts ? 'c-in' : ''}">${Money.fmt(r.free)}</b></div></div>
-    ${plain ? '' : splitBar(r.free, r.env, r.due, `${a.name}: libre, apartado y pagos`) + `<div class="keys">${r.env ? `<span><i style="background:#B58CFF"></i>Apartado <b class="num">${Money.fmt(r.env, { round: true })}</b></span>` : ''}${r.due ? `<span><i style="background:var(--pending)"></i>${plural(r.dueN, 'pago', 'pagos')} <b class="num">${Money.fmt(r.due, { round: true })}</b></span>` : ''}</div>`}
+      <div class="r"><small>${r.counts ? 'Saldo libre' : 'Disponible'}</small><b class="num ${r.avail < 0 ? 'c-ex' : r.counts ? 'c-in' : ''}">${Money.fmt(r.avail)}</b></div></div>
+    ${plain ? '' : splitBar(r.free, r.env, r.due, `${a.name}: después de pagos, apartado y por pagar`) + `<div class="keys">${r.env ? `<span><i style="background:#B58CFF"></i>Apartado <b class="num">${Money.fmt(r.env, { round: true })}</b></span>` : ''}${r.due ? `<span><i style="background:var(--pending)"></i>Por pagar (${r.dueN}) <b class="num">${Money.fmt(r.due, { round: true })}</b></span><span><i style="background:var(--income)"></i>Después de pagos <b class="num ${r.free < 0 ? 'c-ex' : ''}">${Money.fmt(r.free, { round: true })}</b></span>` : ''}</div>`}
   </button>`;
 }
 function moneyCard() {
   const mm = moneyMap(), f = ui.moneyFilter, rows = mm.rows.filter(r => f === 'all' || (f === 'digital') === r.digital);
-  const tile = (id, icon, label, t) => `<button class="mtile ${f === id ? 'on' : ''}" data-act="moneyFilter" data-f="${id}" aria-pressed="${f === id}"><small>${ic(icon)}${label}</small><b class="num">${Money.fmt(t.bal, { round: true })}</b><span class="${t.free < 0 ? 'neg' : ''}">${t.n ? 'Libre ' + Money.fmt(t.free, { round: true }) : 'Sin cuentas'}</span></button>`;
+  const tile = (id, icon, label, t) => `<button class="mtile ${f === id ? 'on' : ''}" data-act="moneyFilter" data-f="${id}" aria-pressed="${f === id}"><small>${ic(icon)}${label}</small><b class="num">${Money.fmt(t.bal, { round: true })}</b><span class="${t.avail < 0 ? 'neg' : ''}">${t.n ? 'Libre ' + Money.fmt(t.avail, { round: true }) : 'Sin cuentas'}</span></button>`;
   const cards = creditAccounts(), debt = debtTotal();
   return `<div class="card" style="padding:14px">
-    <div class="mtiles">${tile('all', 'wallet', 'Total', { ...mm.all, free: mm.all.free - mm.looseEnv - mm.looseDue })}${tile('digital', 'bank', 'Bancos', mm.digital)}${tile('cash', 'cash', 'Efectivo', mm.cash)}</div>
+    <div class="mtiles">${tile('all', 'wallet', 'Total', { ...mm.all, avail: mm.all.avail - mm.looseEnv })}${tile('digital', 'bank', 'Bancos', mm.digital)}${tile('cash', 'cash', 'Efectivo', mm.cash)}</div>
     <div class="mlist">${rows.length ? rows.map(moneyRow).join('') : `<div class="empty" style="padding:18px 8px">${f === 'cash' ? 'No tienes una cuenta de efectivo.' : 'No tienes cuentas de banco.'}<br><button class="btn sm" data-act="newAccount">${ic('plus')}Agregar cuenta</button></div>`}
       ${f === 'all' && cards.length ? `<button class="mrow" data-act="accounts"><div class="top"><div class="avatar" style="--c:#B58CFF">${ic('card')}</div><div class="mid"><div class="t">${cards.length === 1 ? esc(cards[0].name) : 'Tarjetas de crédito'}</div><div class="s">${cards.length > 1 ? 'Lo que debes en ' + plural(cards.length, 'tarjeta', 'tarjetas') : 'Lo que debes a la tarjeta'}</div></div><div class="r"><small>Debes</small><b class="num c-ex">${Money.fmt(debt)}</b></div></div></button>` : ''}
     </div>
-    ${mm.looseEnv || mm.looseDue ? `<button class="mnote" data-act="${mm.looseEnv ? 'envList' : 'tab'}" data-tab="reminders">${ic('alert')}<span class="grow">${[mm.looseEnv ? `<b>${Money.fmt(mm.looseEnv, { round: true })}</b> en ${plural(mm.looseEnvN, 'apartado', 'apartados')}` : '', mm.looseDue ? `<b>${Money.fmt(mm.looseDue, { round: true })}</b> en ${plural(mm.looseDueN, 'pago', 'pagos')}` : ''].filter(Boolean).join(' y ')} sin cuenta asignada. Asígnalos para ver el libre real de cada banco.</span>${ic('right')}</button>` : ''}
+    ${mm.looseEnv || mm.looseDue ? `<button class="mnote" data-act="${mm.looseEnv ? 'envList' : 'tab'}" data-tab="reminders">${ic('alert')}<span class="grow">${[mm.looseEnv ? `<b>${Money.fmt(mm.looseEnv, { round: true })}</b> en ${plural(mm.looseEnvN, 'apartado', 'apartados')}` : '', mm.looseDue ? `<b>${Money.fmt(mm.looseDue, { round: true })}</b> en ${plural(mm.looseDueN, 'pago', 'pagos')}` : ''].filter(Boolean).join(' y ')} sin cuenta asignada. Asígnalos para ver lo que le toca a cada banco.</span>${ic('right')}</button>` : ''}
   </div>`;
 }
 function envSummary() {
@@ -1541,11 +1542,15 @@ function renderHome() {
   const reservedTxt = [fb.count ? `${M(fb.reserved)} para ${plural(fb.count, 'pago', 'pagos')} hasta el ${D.short(fb.end)}` : '', fb.env ? `${M(fb.env)} en apartados` : ''].filter(Boolean).join(' y ');
   $('#view-home').innerHTML = `
     <div class="card hero">
-      <div class="lbl">Libre para gastar${qbtn('free')}</div>
-      <div class="big num ${fb.free < 0 ? 'c-ex' : ''}" id="heroBal">${bigMoney(fb.free)}</div>
-      <small class="muted" style="font-size:12.5px;display:block;margin-top:4px">${fb.free < 0 ? `Te faltan ${Money.fmt(-fb.free)} para cubrir tus apartados y pagos` : `De ${Money.fmt(fb.spend)} en tus cuentas`}${apart > 0 ? ` · ${Money.fmt(apart, { round: true })} en ahorro aparte` : ''}</small>
-      ${splitBar(fb.free, fb.env, fb.reserved, 'Libre, apartado y pagos')}
-      <div class="keys"><span><i style="background:var(--income)"></i>Libre <b class="num">${Money.fmt(Math.max(0, fb.free), { round: true })}</b></span>${fb.env ? `<span><i style="background:#B58CFF"></i>Apartado <b class="num">${Money.fmt(fb.env, { round: true })}</b></span>` : ''}${fb.reserved ? `<span><i style="background:var(--pending)"></i>Pagos al ${D.short(fb.end)} <b class="num">${Money.fmt(fb.reserved, { round: true })}</b></span>` : ''}</div>
+      <div class="lbl">Saldo libre${qbtn('free')}</div>
+      <div class="big num ${fb.avail < 0 ? 'c-ex' : ''}" id="heroBal">${bigMoney(fb.avail)}</div>
+      <small class="muted" style="font-size:12.5px;display:block;margin-top:4px">${fb.env ? `${Money.fmt(fb.spend)} en tus cuentas − ${Money.fmt(fb.env, { round: true })} apartados` : `Lo que tienes en tus cuentas`}${apart > 0 ? ` · ${Money.fmt(apart, { round: true })} en ahorro aparte` : ''}</small>
+      <div class="free">
+        <div class="free-row"><span class="lbl">Después de tus pagos</span><span class="v num ${fb.free < 0 ? 'neg' : ''}">${Money.fmt(fb.free)}</span></div>
+        ${splitBar(fb.free, fb.env, fb.reserved, 'Después de pagos, apartado y por pagar')}
+        <div class="keys">${fb.reserved ? `<span><i style="background:var(--pending)"></i>Por pagar al ${D.short(fb.end)} <b class="num">${Money.fmt(fb.reserved, { round: true })}</b></span>` : `<span><i style="background:var(--income)"></i>Sin pagos pendientes al ${D.short(fb.end)}</span>`}${fb.env ? `<span><i style="background:#B58CFF"></i>Apartado <b class="num">${Money.fmt(fb.env, { round: true })}</b></span>` : ''}</div>
+        ${fb.free < 0 ? `<small class="c-ex" style="display:block;margin-top:6px;font-size:12.5px">Te faltan ${Money.fmt(-fb.free)} para cubrir tus pagos.</small>` : ''}
+      </div>
       <div class="hero-actions"><button class="btn sm grow" data-act="simOpen">${ic('gauge')}¿Me alcanza?</button><button class="btn sm grow" data-act="newTransfer">${ic('swap')}Transferir</button></div>
     </div>
     <div class="sec" style="margin-top:16px"><div class="sec-head"><h2>Dónde está tu dinero${qbtn('money')}</h2><button data-act="accounts">Administrar</button></div>
@@ -1586,10 +1591,10 @@ function renderHome() {
     <div class="sec"><div class="sec-head"><h2>Movimientos recientes</h2><button data-act="openTxList">Ver todos</button></div>
       <div class="card" style="padding:8px 10px">${recent.length ? `<div class="list">${recent.map(txRow).join('')}</div>` : emptyState('list', 'Aún no hay movimientos.<br>Toca el botón <b>+</b> para registrar el primero.')}</div>
     </div>`;
-  const from = ui.lastBalance; ui.lastBalance = fb.free;
-  if (from !== null && from !== fb.free && !reduceMotion && !ui.masked) {
+  const from = ui.lastBalance; ui.lastBalance = fb.avail;
+  if (from !== null && from !== fb.avail && !reduceMotion && !ui.masked) {
     const el = $('#heroBal'), t0 = performance.now(), dur = 550;
-    const step = now => { const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3); if (!el.isConnected) return; el.innerHTML = bigMoney(Math.round(from + (fb.free - from) * e)); if (k < 1) requestAnimationFrame(step); };
+    const step = now => { const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3); if (!el.isConnected) return; el.innerHTML = bigMoney(Math.round(from + (fb.avail - from) * e)); if (k < 1) requestAnimationFrame(step); };
     requestAnimationFrame(step);
   }
 }
@@ -1902,7 +1907,7 @@ function simulate(amount, cardId, n) {
   const avail = a && a.limitCents ? cardInfo(a).avail : null, availAfter = avail != null ? avail - amount : null;
   const newFree = fb.free - impactFree, newPer = Math.max(0, Math.floor((bud.available - impactCycle) / bud.daysLeft)), avg = avgDailySpend();
   let level = 'ok', title = 'Viable', why;
-  if (newFree < 0 || (availAfter != null && availAfter < 0)) { level = 'bad'; title = 'Riesgo de sobregiro'; why = availAfter != null && availAfter < 0 ? `Excede el crédito disponible de ${a.name} por ${Money.fmt(-availAfter)}.` : `Tu saldo libre quedaría en ${Money.fmt(newFree)}: no alcanzaría para tus pagos próximos.`; }
+  if (newFree < 0 || (availAfter != null && availAfter < 0)) { level = 'bad'; title = 'Riesgo de sobregiro'; why = availAfter != null && availAfter < 0 ? `Excede el crédito disponible de ${a.name} por ${Money.fmt(-availAfter)}.` : `Después de tus pagos te quedarían ${Money.fmt(newFree)}: no alcanzaría.`; }
   else if (impactCycle > 0 && (newPer < bud.perDay * 0.75 || (avg && bud.perDay >= avg && newPer < avg))) { level = 'warn'; title = 'Ajustado'; why = avg && newPer < avg ? `Te quedarían ${Money.fmt(newPer, { round: true })} al día, menos de lo que sueles gastar (${Money.fmt(avg, { round: true })}).` : `Tu presupuesto diario bajaría ${Math.round((1 - newPer / Math.max(1, bud.perDay)) * 100)}% hasta el ${D.short(c.end)}.`; }
   else why = impactCycle > 0 ? `Te quedan ${Money.fmt(newPer, { round: true })} al día hasta el ${D.short(c.end)}.` + (avg && bud.perDay < avg ? ` Ojo: ya vas por debajo de tu gasto promedio (${Money.fmt(avg, { round: true })}).` : '') : `No toca tu presupuesto de ${Cycle.thisTxt()}.`;
   return { free: fb.free, newFree, perDay: bud.perDay, newPer, avail, availAfter, level, title, why, note, later, impactCycle };
@@ -1911,7 +1916,7 @@ function openSim(prefill = {}, back = null) {
   const pa = acc(prefill.accountId);
   simf = { accountId: pa && pa.type === 'credit' ? pa.id : 'cash', installments: prefill.installments || 1, origin: back ? 'tx' : 'home' };
   openSheet('sim', '¿Me alcanza?', `<div class="sh-body">
-    <p class="muted small" style="margin:0 2px 4px">Escribe cuánto quieres gastar y cómo lo pagarías. Flux calcula cómo quedan tu saldo libre y tu presupuesto diario hasta el ${D.short(Cycle.of(D.today()).end)}.</p>
+    <p class="muted small" style="margin:0 2px 4px">Escribe cuánto quieres gastar y cómo lo pagarías. Flux calcula cuánto te queda después de tus pagos y tu presupuesto diario hasta el ${D.short(Cycle.of(D.today()).end)}.</p>
     <div class="field"><label for="simAmt">Monto</label><input class="input num" id="simAmt" inputmode="decimal" placeholder="0.00" value="${prefill.amountCents ? Money.toInput(prefill.amountCents) : ''}" style="font-size:24px;font-weight:700;min-height:58px" autocomplete="off"></div>
     <span class="lab">¿Cómo lo pagarías?</span>
     <div class="chips" data-group="accountId"><button class="chip ${simf.accountId === 'cash' ? 'on' : ''}" data-act="pick" data-v="cash">${ic('wallet')}Débito / efectivo</button>${creditAccounts().map(a => `<button class="chip ${simf.accountId === a.id ? 'on' : ''}" data-act="pick" data-v="${a.id}">${ic('card')}${esc(a.name)}</button>`).join('')}</div>
@@ -1931,7 +1936,7 @@ function paintSim() {
   out.innerHTML = `
     <div class="light ${s.level}" role="status"><span class="dot" style="background:currentColor"></span><div><b>${s.title}</b><small>${s.why}</small></div></div>
     <div class="cmp"><span></span><s>Ahora</s><s>Después</s>
-      <span>Saldo libre</span><b class="num">${Money.fmt(s.free)}</b><b class="num ${s.newFree < 0 ? 'c-ex' : ''}">${Money.fmt(s.newFree)}</b>
+      <span>Después de pagos</span><b class="num">${Money.fmt(s.free)}</b><b class="num ${s.newFree < 0 ? 'c-ex' : ''}">${Money.fmt(s.newFree)}</b>
       <span>Presupuesto diario</span><b class="num">${Money.fmt(s.perDay, { round: true })}</b><b class="num ${s.newPer < s.perDay ? 'c-pe' : ''}">${Money.fmt(s.newPer, { round: true })}</b>
       ${s.avail != null ? `<span>Crédito disponible</span><b class="num">${Money.fmt(s.avail, { round: true })}</b><b class="num ${s.availAfter < 0 ? 'c-ex' : ''}">${Money.fmt(s.availAfter, { round: true })}</b>` : ''}
     </div>
@@ -2032,8 +2037,8 @@ function payPreview(f) {
 }
 function payAccChips(list, cur) {
   const mm = moneyMap();
-  return `<div class="chips" data-group="accountId">${list.map(a => { const row = mm.rows.find(x => x.a.id === a.id), sub = a.type === 'credit' ? 'crédito' : row ? (row.counts ? 'libre ' : '') + Money.fmt(row.free, { round: true }) : '';
-    return `<button class="chip ${cur === a.id ? 'on' : ''}" data-act="pick" data-v="${a.id}">${ic(ACC_TYPES[a.type].icon)}${esc(a.name)}${sub ? `<small class="num ${row && row.free < 0 ? 'c-ex' : ''}" style="font-weight:500;opacity:.8">${sub}</small>` : ''}</button>`; }).join('')}</div>`;
+  return `<div class="chips" data-group="accountId">${list.map(a => { const row = mm.rows.find(x => x.a.id === a.id), sub = a.type === 'credit' ? 'crédito' : row ? (row.counts ? 'libre ' : '') + Money.fmt(row.avail, { round: true }) : '';
+    return `<button class="chip ${cur === a.id ? 'on' : ''}" data-act="pick" data-v="${a.id}">${ic(ACC_TYPES[a.type].icon)}${esc(a.name)}${sub ? `<small class="num ${row && row.avail < 0 ? 'c-ex' : ''}" style="font-weight:500;opacity:.8">${sub}</small>` : ''}</button>`; }).join('')}</div>`;
 }
 function payEnvHtml() {
   const a = acc(payf.accountId), envs = a && a.type !== 'credit' ? db.envelopes.filter(e => e.savedCents > 0 && (!acc(e.accountId) || e.accountId === a.id)) : [];
@@ -2048,21 +2053,20 @@ function paintPayFx() {
   const { before: b, after: x } = payPreview({ ...payf, cents }); if (!x) { box.innerHTML = ''; return; }
   const toCard = (r.kind === 'card' || r.kind === 'msi') && acc(r.cardAccountId), card = toCard ? acc(r.cardAccountId) : null, e = db.envelopes.find(z => z.id === payf.envId);
   const line = (label, v0, v1, cls = '') => `<div class="free-row" style="padding:4px 0;font-size:13.5px"><span class="muted">${label}</span><span class="num">${v0 === v1 ? `<b class="${cls}">${Money.fmt(v1)}</b>` : `<span class="dim">${Money.fmt(v0)}</span> → <b class="${cls}">${Money.fmt(v1)}</b>`}</span></div>`;
-  const wasRes = obligationsUntil(b.fb.end).find(o => o.id === r.id), resCents = wasRes ? amountOf(r) : 0, d = x.fb.free - b.fb.free, used = e ? b.env - x.env : 0;
+  const wasRes = obligationsUntil(b.fb.end).find(o => o.id === r.id), used = e ? b.env - x.env : 0;
   let note;
-  if (a.type === 'credit' && !toCard) note = `Se carga a ${esc(a.name)}: sube lo que debes. Saldrá de tu libre cuando pagues la tarjeta.`;
-  else if (!isSpendAcc(a)) note = `Sale de ${esc(a.name)}, que no suma a tu libre.`;
-  else if (wasRes && !used && cents === resCents) note = `Ya estaba restado de tu libre desde que lo agregaste (en “Pagos”). Ahora sale del saldo de ${esc(a.name)} y deja de estar pendiente.`;
-  else if (wasRes && !used) note = cents > resCents ? `Pagas ${Money.fmt(cents - resCents)} más de lo reservado: esa diferencia sale de tu libre.` : `Pagas ${Money.fmt(resCents - cents)} menos de lo reservado: esa diferencia vuelve a tu libre.`;
-  else if (used) note = `Usas ${Money.fmt(used)} de “${esc(e.name)}”${cents > used ? ` y ${Money.fmt(cents - used)} de tu libre` : ''}.${wasRes ? ' Lo que estaba reservado para este pago se libera.' : ''}`;
-  else note = `Se descuenta ${Money.fmt(cents)} de tu libre para gastar.`;
-  if (x.next && isSpendAcc(a)) note += ` El siguiente (${D.short(x.next.due)}) ya entra en tus pagos y aparta ${Money.fmt(x.next.cents)}.`;
+  if (a.type === 'credit' && !toCard) note = `Se carga a ${esc(a.name)}: sube lo que debes. Saldrá de tu saldo libre cuando pagues la tarjeta.`;
+  else if (!isSpendAcc(a)) note = `Sale de ${esc(a.name)}, que no suma a tu saldo libre.`;
+  else if (used) note = `Usas ${Money.fmt(used)} de “${esc(e.name)}”${cents > used ? ` y ${Money.fmt(cents - used)} de tu saldo libre` : ''}.`;
+  else note = `Se descuenta ${Money.fmt(cents)} de tu saldo libre${wasRes ? ' y deja de estar por pagar' : ''}.`;
+  if (x.next && isSpendAcc(a)) note += ` El siguiente (${D.short(x.next.due)}) pasa a “Por pagar”.`;
   box.innerHTML = `<span class="lab" style="margin-top:0">Así queda tu dinero</span>
     ${line(a.type === 'credit' ? 'Debes en ' + esc(a.name) : 'Saldo en ' + esc(a.name), b.bal, x.bal, a.type !== 'credit' && x.bal < 0 ? 'c-ex' : '')}
     ${card ? line('Debes en ' + esc(card.name), b.card, x.card) : ''}
     ${e ? line('Apartado ' + esc(e.name), b.env, x.env) : ''}
-    ${b.fb.reserved !== x.fb.reserved ? line('Pagos pendientes', b.fb.reserved, x.fb.reserved) : ''}
-    <div style="border-top:1px solid var(--line);margin-top:6px;padding-top:4px">${line('<b style="color:var(--text)">Libre para gastar</b>', b.fb.free, x.fb.free, x.fb.free < 0 ? 'c-ex' : d < 0 ? '' : 'c-in')}</div>
+    ${b.fb.reserved !== x.fb.reserved ? line('Por pagar', b.fb.reserved, x.fb.reserved) : ''}
+    <div style="border-top:1px solid var(--line);margin-top:6px;padding-top:4px">${line('<b style="color:var(--text)">Saldo libre</b>', b.fb.avail, x.fb.avail, x.fb.avail < 0 ? 'c-ex' : 'c-in')}
+    ${line('Después de tus pagos', b.fb.free, x.fb.free, x.fb.free < 0 ? 'c-ex' : '')}</div>
     ${a.type !== 'credit' && x.bal < 0 ? `<p class="c-ex" style="font-size:12.5px;margin:6px 0 0">${esc(a.name)} quedaría en negativo: elige otra cuenta o revisa su saldo.</p>` : ''}
     <p class="muted" style="font-size:12.5px;margin:6px 0 0">${note}</p>`;
 }
@@ -2098,7 +2102,7 @@ function paySubmit() {
   const e = envId !== 'none' ? db.envelopes.find(x => x.id === envId) : null, undoEnv = e ? Actions.moveEnvelope(e.id, -cents, 'Pago: ' + r.title) : null;
   const a = acc(payf.accountId);
   closeSheet(); commit(); buzz(25);
-  toast(`${a && a.type === 'credit' ? 'Cargado a ' + a.name : 'Pagado desde ' + (a ? a.name : 'tu cuenta') + (e ? ' y “' + e.name + '”' : '')} · Libre ${Money.fmt(freeBalance().free)}`, { undo: () => { if (undoEnv) undoEnv(); res.undo(); } });
+  toast(`${a && a.type === 'credit' ? 'Cargado a ' + a.name : 'Pagado desde ' + (a ? a.name : 'tu cuenta') + (e ? ' y “' + e.name + '”' : '')} · Saldo libre ${Money.fmt(freeBalance().avail)}`, { undo: () => { if (undoEnv) undoEnv(); res.undo(); } });
 }
 
 /* --- Agendar en calendario --- */
@@ -2370,7 +2374,7 @@ function openSettings(back = null, focus = '') {
     <div class="chips wrap">${[['monthly', 'Mensual (día 1)'], ['biweekly', 'Quincenal (15 y último)'], ['weekly', 'Semanal']].map(([v, l]) => `<button class="chip ${cy.type === v ? 'on' : ''}" data-act="setCycle" data-v="${v}">${l}</button>`).join('')}</div>
     ${cy.type === 'weekly' ? `<span class="lab">Tu semana empieza el día que cobras</span><div class="chips">${D.weekdays.map((d, i) => `<button class="chip ${cy.weekday === i ? 'on' : ''}" data-act="setWeekday" data-v="${i}">${d.slice(0, 3)}</button>`).join('')}</div>` : ''}
     ${hint('muted', 'clock', `Saldo libre, presupuesto diario, estadísticas y topes se calculan por ${Cycle.noun()}.`)}
-    <span class="lab">Saldo libre: apartar pagos</span>
+    <span class="lab">Por pagar: contar pagos que vencen</span>
     <div class="chips wrap">${[['cycle', 'Hasta fin de ' + Cycle.noun()], ['7', '7 días'], ['15', '15 días'], ['30', '30 días']].map(([v, l]) => `<button class="chip ${String(s.freeHorizon) === v ? 'on' : ''}" data-act="setHorizon" data-v="${v}">${l}</button>`).join('')}</div>
     <div class="field"><label for="sCur">Moneda</label><select class="input" id="sCur">${CURRENCIES.map(c => `<option ${c === s.currency ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
     <span class="lab" id="antSec">Gastos hormiga de un toque</span>
@@ -2398,18 +2402,18 @@ function openSettings(back = null, focus = '') {
       <button class="item danger" data-act="startClean"><span class="avatar" style="--c:#FF4D6D">${ic('trash')}</span><span class="mid"><b>Borrar todo y empezar en limpio</b><small>No se puede deshacer</small></span></button>
     </div>
     <input type="file" id="importFile" accept="application/json,.json" hidden>
-    <p class="dim" style="font-size:12px;text-align:center;margin-top:18px">Flux 2.4 · Datos guardados solo en este dispositivo${dirtyN ? `<br>${plural(dirtyN, 'cambio listo', 'cambios listos')} para sincronizar cuando conectes la nube` : ''}</p>
+    <p class="dim" style="font-size:12px;text-align:center;margin-top:18px">Flux 2.5 · Datos guardados solo en este dispositivo${dirtyN ? `<br>${plural(dirtyN, 'cambio listo', 'cambios listos')} para sincronizar cuando conectes la nube` : ''}</p>
   </div>`, back);
   if (focus === 'ant') setTimeout(() => { const el = $('#antSec'); if (el) el.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' }); }, 380);
 }
 /* --- Ayuda por sección --- */
 const HELP = {
-  free: ['Libre para gastar', () => [`Es lo que puedes gastar <b>sin tocar lo comprometido</b>: el dinero de tus cuentas, menos tus <b>apartados</b>, menos los <b>pagos</b> que vencen hasta el ${D.short(horizonEnd())} (incluidos los vencidos).`, 'La barra muestra cómo se reparte tu dinero: verde lo libre, morado lo apartado y amarillo lo que tienes que pagar.', 'Las cuentas de ahorro marcadas como “no suma al libre” y tus tarjetas de crédito no entran en esta cifra. Puedes cambiar hasta qué fecha se cuentan los pagos en Ajustes → Saldo libre.']],
-  money: ['Dónde está tu dinero', () => ['<b>Bancos</b> suma tus cuentas de débito y de ahorro; <b>Efectivo</b>, lo que traes en la cartera. Toca uno para ver solo esas cuentas.', 'En cada cuenta ves su <b>saldo real</b> y su <b>libre</b>: el saldo menos los apartados guardados ahí y los pagos que salen de ella.', 'Para que el libre de cada banco sea exacto, indica en cada apartado y en cada pago de qué cuenta sale. Toca una cuenta para ver sus movimientos o corregir su saldo.']],
+  free: ['Saldo libre', () => ['Es el dinero de tus cuentas <b>menos tus apartados</b>. Baja en cuanto registras un gasto o marcas un pago como pagado.', `<b>Después de tus pagos</b> es lo que te quedaría si hoy pagaras todo lo pendiente hasta el ${D.short(horizonEnd())} (incluidos los vencidos). Úsalo para saber cuánto puedes gastar sin quedarte corto.`, 'La barra reparte tu dinero: verde lo que te queda después de pagos, amarillo lo que tienes por pagar y morado lo apartado. Las cuentas de ahorro que no suman al libre y las tarjetas de crédito no entran. Cambia hasta qué fecha se cuentan los pagos en Ajustes.']],
+  money: ['Dónde está tu dinero', () => ['<b>Bancos</b> suma tus cuentas de débito y de ahorro; <b>Efectivo</b>, lo que traes en la cartera. Toca uno para ver solo esas cuentas.', 'En cada cuenta ves su <b>saldo real</b>, su <b>saldo libre</b> (saldo menos los apartados guardados ahí), lo que tienes <b>por pagar</b> desde ella y cuánto te queda <b>después de pagos</b>.', 'Cuando pagas algo, baja el saldo y el saldo libre de la cuenta que elegiste. Para que cada banco cuadre, indica en cada apartado y en cada pago de qué cuenta sale.']],
   ant: ['Gasto hormiga', () => ['Son gastos chicos y frecuentes: café, botanas, propinas. Toca un botón y queda registrado al instante desde tu efectivo.', `Flux compara cuánto llevas contra ${Cycle.prevTxt()} a la misma altura; si vas gastando menos, puedes mandar esa diferencia a un apartado.`, 'Cambia los botones en Ajustes → Gastos hormiga.']],
-  today: ['Presupuesto de hoy', () => [`Es tu libre repartido entre los días que faltan para cerrar ${Cycle.noun() === 'mes' ? 'el mes' : 'la ' + Cycle.noun()}.`, 'Se calcula al empezar el día, así que no baja con cada gasto: la barra muestra cuánto llevas hoy. Si te pasas, los días siguientes tendrás un poco menos.']],
-  env: ['Apartados', () => ['Dinero que separas para algo (renta, un viaje, emergencias) <b>sin moverlo de tu banco</b>.', 'Lo apartado se resta de lo libre para que no lo gastes por error; tu saldo en el banco no cambia.', 'Indica en qué cuenta está cada apartado: así “Dónde está tu dinero” te dice el libre real de cada banco.']],
-  pays: ['Pagos de este mes', () => ['Tus recordatorios que vencen este mes y los vencidos. Mientras están pendientes ya se restan de tu libre, para que no gastes ese dinero.', 'Al marcar uno como pagado eliges de qué cuenta sale (o si usas un apartado) y ves antes de confirmar cómo quedan el saldo y tu libre.', 'Si el pago se repite, el siguiente aparece en Pagos → Próximos hasta que empieza su mes; desde ahí puedes adelantarlo.']]
+  today: ['Presupuesto de hoy', () => [`Es lo que te queda después de tus pagos, repartido entre los días que faltan para cerrar ${Cycle.noun() === 'mes' ? 'el mes' : 'la ' + Cycle.noun()}.`, 'Se calcula al empezar el día, así que no baja con cada gasto: la barra muestra cuánto llevas hoy. Si te pasas, los días siguientes tendrás un poco menos.']],
+  env: ['Apartados', () => ['Dinero que separas para algo (renta, un viaje, emergencias) <b>sin moverlo de tu banco</b>.', 'Lo apartado se resta de tu saldo libre para que no lo gastes por error; tu saldo en el banco no cambia.', 'Indica en qué cuenta está cada apartado: así “Dónde está tu dinero” te dice el libre real de cada banco.']],
+  pays: ['Pagos de este mes', () => ['Tus recordatorios que vencen este mes y los vencidos. Mientras están pendientes aparecen en “Por pagar” y en “Después de tus pagos”.', 'Al marcarlo como pagado eliges de qué cuenta sale (o si usas un apartado), ves antes de confirmar cómo quedan el saldo y tu saldo libre, y se descuenta en ese momento.', 'Si el pago se repite, el siguiente aparece en Pagos → Próximos hasta que empieza su mes; desde ahí puedes adelantarlo.']]
 };
 function openHelp(k) {
   const h = HELP[k]; if (!h) return;
