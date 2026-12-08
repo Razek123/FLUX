@@ -2402,7 +2402,7 @@ function openSettings(back = null, focus = '') {
       <button class="item danger" data-act="startClean"><span class="avatar" style="--c:#FF4D6D">${ic('trash')}</span><span class="mid"><b>Borrar todo y empezar en limpio</b><small>No se puede deshacer</small></span></button>
     </div>
     <input type="file" id="importFile" accept="application/json,.json" hidden>
-    <p class="dim" style="font-size:12px;text-align:center;margin-top:18px">Flux 2.5 · Datos guardados solo en este dispositivo${dirtyN ? `<br>${plural(dirtyN, 'cambio listo', 'cambios listos')} para sincronizar cuando conectes la nube` : ''}</p>
+    <p class="dim" style="font-size:12px;text-align:center;margin-top:18px">Flux 2.5.1 · Datos guardados solo en este dispositivo${dirtyN ? `<br>${plural(dirtyN, 'cambio listo', 'cambios listos')} para sincronizar cuando conectes la nube` : ''}</p>
   </div>`, back);
   if (focus === 'ant') setTimeout(() => { const el = $('#antSec'); if (el) el.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' }); }, 380);
 }
@@ -2839,7 +2839,7 @@ document.addEventListener('keydown', e => {
    Cada pago avisa una sola vez por etapa: antes, el día que vence y vencido. */
 /* Servidor de avisos (Web Push) para avisar con la app cerrada en Android
    y iPhone. Vacío = solo avisos locales. Ver carpeta push/ del repositorio. */
-const PUSH_SERVER = '';
+const PUSH_SERVER = 'https://flux.razieldlc.workers.dev';
 const Notify = {
   DATA: 'flux-data', _t: null, _push: null,
   possible: () => 'Notification' in window && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol),

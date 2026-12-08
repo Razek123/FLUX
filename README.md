@@ -47,6 +47,7 @@ Funciona sin conexión y los datos se guardan solo en el dispositivo.
 - **Privacidad:** el servidor solo guarda la suscripción push del teléfono, la zona horaria, la hora y
   las fechas con aviso. El push viaja vacío; el teléfono arma el texto con sus propios datos.
 - Si el servidor no responde, Flux sigue avisando al abrirla (y en Android, en segundo plano).
+- **Servidor en línea:** `https://flux.razieldlc.workers.dev` (Worker `flux` en Cloudflare, se vuelve a publicar solo con cada cambio en `push/`).
 
 ## Novedades 2.1
 

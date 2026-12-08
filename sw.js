@@ -1,7 +1,7 @@
 /* Flux · Service Worker
    Cambia VERSION cada vez que publiques una actualización para que
    los teléfonos descarguen los archivos nuevos. */
-const VERSION = 'flux-v2.5.0';
+const VERSION = 'flux-v2.5.1';
 const DATA = 'flux-data'; // agenda de avisos que deja la app (no se borra al actualizar)
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png', './icons/badge-96.png'];
 
