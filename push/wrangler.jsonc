@@ -1,7 +1,7 @@
 {
   // Flux · servidor de avisos (Web Push) en Cloudflare Workers.
   // Se despliega solo desde GitHub con Workers Builds (directorio raíz: /push).
-  "name": "flux-push",
+  "name": "flux",
   "main": "src/index.js",
   "compatibility_date": "2025-11-01",
   "workers_dev": true,
