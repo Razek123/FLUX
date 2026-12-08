@@ -2013,33 +2013,92 @@ function remSubmit() {
 
 /* --- Pagar un recordatorio --- */
 let payf = null;
+/* Simula el pago sobre una copia de los datos: así la vista previa usa exactamente las mismas reglas que el pago real */
+function payPreview(f) {
+  const snap = () => { const a = acc(f.accountId), r = db.reminders.find(x => x.id === f.id), card = r && acc(r.cardAccountId), e = db.envelopes.find(x => x.id === f.envId);
+    return { fb: freeBalance(), bal: a ? (a.type === 'credit' ? cardDebt(a) : balOf(a.id)) : 0, card: card ? cardDebt(card) : 0, env: e ? e.savedCents : 0 }; };
+  const before = snap(), orig = db; let after = null;
+  try {
+    db = JSON.parse(JSON.stringify(orig)); bump();
+    const res = Actions.payReminder(f.id, { amountCents: f.cents, date: f.date, accountId: f.accountId });
+    if (res) {
+      if (f.envId !== 'none') Actions.moveEnvelope(f.envId, -f.cents, '');
+      bump(); reconcile(); bump();
+      const n = res.next && obligationsUntil(horizonEnd()).find(o => o.id === res.next.id);
+      after = { ...snap(), next: n ? { due: n.dueDate, cents: amountOf(n) } : null };
+    }
+  } finally { db = orig; bump(); }
+  return { before, after };
+}
+function payAccChips(list, cur) {
+  const mm = moneyMap();
+  return `<div class="chips" data-group="accountId">${list.map(a => { const row = mm.rows.find(x => x.a.id === a.id), sub = a.type === 'credit' ? 'crédito' : row ? (row.counts ? 'libre ' : '') + Money.fmt(row.free, { round: true }) : '';
+    return `<button class="chip ${cur === a.id ? 'on' : ''}" data-act="pick" data-v="${a.id}">${ic(ACC_TYPES[a.type].icon)}${esc(a.name)}${sub ? `<small class="num ${row && row.free < 0 ? 'c-ex' : ''}" style="font-weight:500;opacity:.8">${sub}</small>` : ''}</button>`; }).join('')}</div>`;
+}
+function payEnvHtml() {
+  const a = acc(payf.accountId), envs = a && a.type !== 'credit' ? db.envelopes.filter(e => e.savedCents > 0 && (!acc(e.accountId) || e.accountId === a.id)) : [];
+  if (!envs.some(e => e.id === payf.envId)) payf.envId = 'none';
+  if (!envs.length) return '';
+  return `<span class="lab">¿Usar dinero de un apartado?</span><div class="chips" data-group="envId"><button class="chip ${payf.envId === 'none' ? 'on' : ''}" data-act="pick" data-v="none">No, de mi libre</button>${envs.map(e => `<button class="chip ${payf.envId === e.id ? 'on' : ''}" data-act="pick" data-v="${e.id}">${e.emoji ? esc(e.emoji) + ' ' : ''}${esc(e.name)}<small class="num" style="font-weight:500;opacity:.8">${Money.fmt(e.savedCents, { round: true })}</small></button>`).join('')}</div>`;
+}
+function paintPayFx() {
+  const box = $('#payFx'); if (!box || !payf) return;
+  const r = db.reminders.find(x => x.id === payf.id), a = acc(payf.accountId), cents = Money.parse(readVal('pAmount'));
+  if (!r || !a || !(cents > 0)) { box.innerHTML = '<p class="muted" style="font-size:12.5px;margin:0">Escribe el monto para ver cómo queda tu dinero.</p>'; return; }
+  const { before: b, after: x } = payPreview({ ...payf, cents }); if (!x) { box.innerHTML = ''; return; }
+  const toCard = (r.kind === 'card' || r.kind === 'msi') && acc(r.cardAccountId), card = toCard ? acc(r.cardAccountId) : null, e = db.envelopes.find(z => z.id === payf.envId);
+  const line = (label, v0, v1, cls = '') => `<div class="free-row" style="padding:4px 0;font-size:13.5px"><span class="muted">${label}</span><span class="num">${v0 === v1 ? `<b class="${cls}">${Money.fmt(v1)}</b>` : `<span class="dim">${Money.fmt(v0)}</span> → <b class="${cls}">${Money.fmt(v1)}</b>`}</span></div>`;
+  const wasRes = obligationsUntil(b.fb.end).find(o => o.id === r.id), resCents = wasRes ? amountOf(r) : 0, d = x.fb.free - b.fb.free, used = e ? b.env - x.env : 0;
+  let note;
+  if (a.type === 'credit' && !toCard) note = `Se carga a ${esc(a.name)}: sube lo que debes. Saldrá de tu libre cuando pagues la tarjeta.`;
+  else if (!isSpendAcc(a)) note = `Sale de ${esc(a.name)}, que no suma a tu libre.`;
+  else if (wasRes && !used && cents === resCents) note = `Ya estaba restado de tu libre desde que lo agregaste (en “Pagos”). Ahora sale del saldo de ${esc(a.name)} y deja de estar pendiente.`;
+  else if (wasRes && !used) note = cents > resCents ? `Pagas ${Money.fmt(cents - resCents)} más de lo reservado: esa diferencia sale de tu libre.` : `Pagas ${Money.fmt(resCents - cents)} menos de lo reservado: esa diferencia vuelve a tu libre.`;
+  else if (used) note = `Usas ${Money.fmt(used)} de “${esc(e.name)}”${cents > used ? ` y ${Money.fmt(cents - used)} de tu libre` : ''}.${wasRes ? ' Lo que estaba reservado para este pago se libera.' : ''}`;
+  else note = `Se descuenta ${Money.fmt(cents)} de tu libre para gastar.`;
+  if (x.next && isSpendAcc(a)) note += ` El siguiente (${D.short(x.next.due)}) ya entra en tus pagos y aparta ${Money.fmt(x.next.cents)}.`;
+  box.innerHTML = `<span class="lab" style="margin-top:0">Así queda tu dinero</span>
+    ${line(a.type === 'credit' ? 'Debes en ' + esc(a.name) : 'Saldo en ' + esc(a.name), b.bal, x.bal, a.type !== 'credit' && x.bal < 0 ? 'c-ex' : '')}
+    ${card ? line('Debes en ' + esc(card.name), b.card, x.card) : ''}
+    ${e ? line('Apartado ' + esc(e.name), b.env, x.env) : ''}
+    ${b.fb.reserved !== x.fb.reserved ? line('Pagos pendientes', b.fb.reserved, x.fb.reserved) : ''}
+    <div style="border-top:1px solid var(--line);margin-top:6px;padding-top:4px">${line('<b style="color:var(--text)">Libre para gastar</b>', b.fb.free, x.fb.free, x.fb.free < 0 ? 'c-ex' : d < 0 ? '' : 'c-in')}</div>
+    ${a.type !== 'credit' && x.bal < 0 ? `<p class="c-ex" style="font-size:12.5px;margin:6px 0 0">${esc(a.name)} quedaría en negativo: elige otra cuenta o revisa su saldo.</p>` : ''}
+    <p class="muted" style="font-size:12.5px;margin:6px 0 0">${note}</p>`;
+}
 function openPay(id) {
   const r = db.reminders.find(x => x.id === id); if (!r) return;
   const toCard = (r.kind === 'card' || r.kind === 'msi') && acc(r.cardAccountId), card = toCard ? acc(r.cardAccountId) : null;
   const list = toCard ? liquidAccounts() : liveAccounts();
   if (!list.length) return toast('Primero agrega una cuenta');
   const def = list.find(a => a.id === r.accountId) || defaultPayAccount() || list[0];
-  payf = { id, date: D.today(), accountId: def.id };
+  payf = { id, date: D.today(), accountId: def.id, envId: 'none', t: 0 };
   const amt = amountOf(r), nd = r.recurrence.freq !== 'none' && !(r.kind === 'card') ? nextDue(r) : null;
   openSheet('pay', isFuture(r) ? 'Adelantar pago' : toCard ? 'Pagar tarjeta' : 'Registrar pago', `<div class="sh-body">
     <div class="summary"><div style="min-width:0"><div style="font-weight:650">${esc(r.title)}</div><div class="t">${esc(remSub(r))}</div></div><span class="badge ${isEstimate(r) ? 'info' : statusOf(r)}">${isEstimate(r) ? 'Estimado' : STATUS_LABEL[statusOf(r)]}</span></div>
     ${r.kind === 'card' && r.auto ? hint('info', 'card', isEstimate(r) ? 'Monto estimado: el corte aún no llega. Usa el de tu estado de cuenta si ya lo tienes.' : 'Pago para no generar intereses calculado por Flux con tus compras de contado. Compáralo con tu estado de cuenta.') : ''}
     <div class="field"><label for="pAmount">Monto pagado</label><input class="input num" id="pAmount" inputmode="decimal" value="${Money.toInput(amt)}" style="font-size:22px;font-weight:700;min-height:56px"><div class="err" id="eP"></div></div>
+    <span class="lab">¿De dónde sale?</span>${payAccChips([def, ...list.filter(a => a !== def)], payf.accountId)}
+    <div id="payEnv">${payEnvHtml()}</div>
     <span class="lab">Fecha de pago</span>${dateChips('pDate', payf.date)}
-    <span class="lab">${toCard ? 'Pagado desde' : 'Pagado con'}</span>${accChips('accountId', list, payf.accountId)}
-    <p class="muted" style="font-size:12.5px;margin:14px 2px 0">${toCard ? `Se registrará como transferencia a ${esc(card.name)}: baja tu deuda y el saldo de la cuenta elegida, sin contar como gasto.` : `Se creará un gasto en “${esc(catName(r.categoryId))}”.`}${nd ? ` El siguiente quedará programado para el ${D.short(nd)}.` : ''}</p>
-    <div class="save-row" style="margin-top:16px"><button class="btn primary lg grow" data-act="payConfirm">${ic('check')}Confirmar pago</button></div>
+    <div class="card" id="payFx" style="padding:12px 14px;margin-top:14px"></div>
+    <p class="muted" style="font-size:12px;margin:10px 2px 0">${toCard ? `Se registra como pago a ${esc(card.name)}, no como gasto.` : `Se registra como gasto en “${esc(catName(r.categoryId))}”.`}${nd ? ` El siguiente quedará programado para el ${D.short(nd)}.` : ''}</p>
+    <div class="save-row" style="margin-top:14px"><button class="btn primary lg grow" data-act="payConfirm">${ic('check')}Confirmar pago</button></div>
   </div>`);
-  ui.form = payf; ui.onPick = null;
+  ui.form = payf; ui.onPick = key => { if (key === 'accountId') $('#payEnv').innerHTML = payEnvHtml(); if (key === 'accountId' || key === 'envId') paintPayFx(); };
+  $('#pAmount').addEventListener('input', () => { clearTimeout(payf.t); payf.t = setTimeout(paintPayFx, 160); });
+  paintPayFx();
 }
 function paySubmit() {
   const cents = Money.parse(readVal('pAmount'));
   if (!(cents > 0)) { $('#eP').textContent = 'Escribe un monto mayor a cero'; $('#pAmount').classList.add('bad'); return buzz(40); }
   if (!D.valid(payf.date) || payf.date > D.today()) { $('#eP').textContent = 'Elige una fecha de pago válida'; return buzz(40); }
+  const r = db.reminders.find(x => x.id === payf.id), envId = payf.envId;
   const res = Actions.payReminder(payf.id, { amountCents: cents, date: payf.date, accountId: payf.accountId }); if (!res) return closeSheet();
+  const e = envId !== 'none' ? db.envelopes.find(x => x.id === envId) : null, undoEnv = e ? Actions.moveEnvelope(e.id, -cents, 'Pago: ' + r.title) : null;
   const a = acc(payf.accountId);
   closeSheet(); commit(); buzz(25);
-  toast(`Pagado · ${Money.fmt(cents)}${a && a.type === 'credit' ? ' con ' + a.name : ' desde ' + (a ? a.name : 'tu cuenta')}`, { undo: res.undo });
+  toast(`${a && a.type === 'credit' ? 'Cargado a ' + a.name : 'Pagado desde ' + (a ? a.name : 'tu cuenta') + (e ? ' y “' + e.name + '”' : '')} · Libre ${Money.fmt(freeBalance().free)}`, { undo: () => { if (undoEnv) undoEnv(); res.undo(); } });
 }
 
 /* --- Agendar en calendario --- */
@@ -2339,7 +2398,7 @@ function openSettings(back = null, focus = '') {
       <button class="item danger" data-act="startClean"><span class="avatar" style="--c:#FF4D6D">${ic('trash')}</span><span class="mid"><b>Borrar todo y empezar en limpio</b><small>No se puede deshacer</small></span></button>
     </div>
     <input type="file" id="importFile" accept="application/json,.json" hidden>
-    <p class="dim" style="font-size:12px;text-align:center;margin-top:18px">Flux 2.3 · Datos guardados solo en este dispositivo${dirtyN ? `<br>${plural(dirtyN, 'cambio listo', 'cambios listos')} para sincronizar cuando conectes la nube` : ''}</p>
+    <p class="dim" style="font-size:12px;text-align:center;margin-top:18px">Flux 2.4 · Datos guardados solo en este dispositivo${dirtyN ? `<br>${plural(dirtyN, 'cambio listo', 'cambios listos')} para sincronizar cuando conectes la nube` : ''}</p>
   </div>`, back);
   if (focus === 'ant') setTimeout(() => { const el = $('#antSec'); if (el) el.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' }); }, 380);
 }
@@ -2350,7 +2409,7 @@ const HELP = {
   ant: ['Gasto hormiga', () => ['Son gastos chicos y frecuentes: café, botanas, propinas. Toca un botón y queda registrado al instante desde tu efectivo.', `Flux compara cuánto llevas contra ${Cycle.prevTxt()} a la misma altura; si vas gastando menos, puedes mandar esa diferencia a un apartado.`, 'Cambia los botones en Ajustes → Gastos hormiga.']],
   today: ['Presupuesto de hoy', () => [`Es tu libre repartido entre los días que faltan para cerrar ${Cycle.noun() === 'mes' ? 'el mes' : 'la ' + Cycle.noun()}.`, 'Se calcula al empezar el día, así que no baja con cada gasto: la barra muestra cuánto llevas hoy. Si te pasas, los días siguientes tendrás un poco menos.']],
   env: ['Apartados', () => ['Dinero que separas para algo (renta, un viaje, emergencias) <b>sin moverlo de tu banco</b>.', 'Lo apartado se resta de lo libre para que no lo gastes por error; tu saldo en el banco no cambia.', 'Indica en qué cuenta está cada apartado: así “Dónde está tu dinero” te dice el libre real de cada banco.']],
-  pays: ['Pagos de este mes', () => ['Tus recordatorios que vencen este mes y los vencidos. Al marcar uno como pagado se registra el gasto (o el pago a la tarjeta) y se descuenta de la cuenta.', 'Si el pago se repite, el siguiente aparece en Pagos → Próximos hasta que empieza su mes; desde ahí puedes adelantarlo.']]
+  pays: ['Pagos de este mes', () => ['Tus recordatorios que vencen este mes y los vencidos. Mientras están pendientes ya se restan de tu libre, para que no gastes ese dinero.', 'Al marcar uno como pagado eliges de qué cuenta sale (o si usas un apartado) y ves antes de confirmar cómo quedan el saldo y tu libre.', 'Si el pago se repite, el siguiente aparece en Pagos → Próximos hasta que empieza su mes; desde ahí puedes adelantarlo.']]
 };
 function openHelp(k) {
   const h = HELP[k]; if (!h) return;
